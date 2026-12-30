@@ -1,0 +1,6 @@
+target/
+*.wasm
+.sfs/
+.env
+*.key
+test_snapshots/
