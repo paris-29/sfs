@@ -19,7 +19,10 @@ pub struct Config {
 pub struct Provider {
     /// Base URL of the provider's node.
     pub endpoint: String,
-    /// Asking price per MiB per epoch, in the token's smallest unit.
+    /// Asking price per deal per epoch, whatever its size. Covers the fee of
+    /// the proof transaction. In the token's smallest unit.
+    pub base: i128,
+    /// Asking price per MiB per epoch, on top of `base`.
     pub price: i128,
     /// Bytes the provider is willing to hold. 0 means "not accepting deals".
     pub capacity: u64,
@@ -57,6 +60,8 @@ pub struct Terms {
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Offer {
+    /// Chosen at random by the client. Must be unused.
+    pub id: u64,
     pub provider: Address,
     pub terms: Terms,
 }
@@ -119,7 +124,6 @@ pub struct Head {
 pub enum Key {
     Config,
     Beacon,
-    DealCount,
     Deal(u64),
     ProviderCount,
     ProviderAt(u32),
@@ -150,4 +154,5 @@ pub enum Error {
     VersionConflict = 16,
     TooLarge = 17,
     Overflow = 18,
+    IdTaken = 19,
 }

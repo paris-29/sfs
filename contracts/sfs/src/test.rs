@@ -81,6 +81,7 @@ struct T {
     client: Address,
     provider: Address,
     shard: Shard,
+    next_id: std::cell::Cell<u64>,
 }
 
 impl T {
@@ -99,6 +100,7 @@ impl T {
         sfs.register(
             &provider,
             &String::from_str(&env, "http://node"),
+            &2,
             &5,
             &1_000_000,
         );
@@ -112,6 +114,7 @@ impl T {
             client,
             provider,
             shard,
+            next_id: Default::default(),
         }
     }
 
@@ -132,7 +135,10 @@ impl T {
     }
 
     fn try_offer(&self, provider: &Address, terms: &Terms) -> Result<u64, Error> {
+        let id = self.next_id.get();
+        self.next_id.set(id + 1);
         let offer = Offer {
+            id,
             provider: provider.clone(),
             terms: terms.clone(),
         };
@@ -140,7 +146,7 @@ impl T {
             .sfs
             .try_create_deals(&self.client, &vec![&self.env, offer])
         {
-            Ok(ids) => Ok(ids.unwrap().get(0).unwrap()),
+            Ok(_) => Ok(id),
             Err(e) => Err(e.unwrap()),
         }
     }
@@ -415,25 +421,34 @@ fn bad_terms_are_rejected() {
 #[test]
 fn batches_are_all_or_nothing() {
     let t = T::new();
-    let good = Offer {
+    let offer = |id, terms| Offer {
+        id,
         provider: t.provider.clone(),
-        terms: t.terms(),
+        terms,
     };
-    let mut bad = good.clone();
-    bad.terms.size = 1;
+    let mut bad = t.terms();
+    bad.size = 1;
     let before = t.token.balance(&t.client);
-    assert!(t
-        .sfs
-        .try_create_deals(&t.client, &vec![&t.env, good.clone(), bad])
-        .is_err());
-    assert_eq!(t.sfs.deal_count(), 0);
+    let try_create = |offers| t.sfs.try_create_deals(&t.client, &offers);
+    assert_eq!(
+        try_create(vec![&t.env, offer(1, t.terms()), offer(2, bad)]),
+        Err(Ok(Error::InvalidTerms))
+    );
+    assert_eq!(t.sfs.try_deal(&1), Err(Ok(Error::DealNotFound)));
+    assert_eq!(
+        try_create(vec![&t.env, offer(3, t.terms()), offer(3, t.terms())]),
+        Err(Ok(Error::IdTaken))
+    );
     assert_eq!(t.token.balance(&t.client), before);
 
-    let ids = t
-        .sfs
-        .create_deals(&t.client, &vec![&t.env, good.clone(), good]);
-    assert_eq!(ids, vec![&t.env, 0, 1]);
+    try_create(vec![&t.env, offer(1, t.terms()), offer(2, t.terms())])
+        .unwrap()
+        .unwrap();
     assert_eq!(t.token.balance(&t.client), before - 1000);
+    assert_eq!(
+        try_create(vec![&t.env, offer(2, t.terms())]),
+        Err(Ok(Error::IdTaken))
+    );
 }
 
 #[test]
@@ -487,7 +502,7 @@ fn privileged_calls_need_the_right_signature() {
     assert!(t.sfs.try_set_head(&t.client, &0, &Bytes::new(e)).is_err());
     assert!(t
         .sfs
-        .try_register(&t.provider, &String::from_str(e, "x"), &1, &1)
+        .try_register(&t.provider, &String::from_str(e, "x"), &1, &1, &1)
         .is_err());
     assert!(t.sfs.try_create_deals(&t.client, &vec![e]).is_err());
 }
@@ -496,9 +511,9 @@ fn privileged_calls_need_the_right_signature() {
 fn providers_are_listed_once() {
     let t = T::new();
     let ep = String::from_str(&t.env, "http://new");
-    t.sfs.register(&t.provider, &ep, &9, &5);
+    t.sfs.register(&t.provider, &ep, &2, &9, &5);
     let other = Address::generate(&t.env);
-    t.sfs.register(&other, &ep, &1, &1);
+    t.sfs.register(&other, &ep, &1, &1, &1);
     let all = t.sfs.providers(&0, &50);
     assert_eq!(all.len(), 2);
     assert_eq!(all.get(0).unwrap().provider.price, 9);

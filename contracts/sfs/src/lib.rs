@@ -29,6 +29,7 @@ const DAY: u32 = 17_280;
 pub struct ProviderUpdated {
     #[topic]
     pub provider: Address,
+    pub base: i128,
     pub price: i128,
     pub capacity: u64,
 }
@@ -112,7 +113,7 @@ impl Sfs {
         if amount <= 0 {
             return Err(Error::InvalidAmount);
         }
-        token(&env).transfer(&who, &env.current_contract_address(), &amount);
+        token(&env).transfer(&who, env.current_contract_address(), &amount);
         credit(&env, &who, amount)
     }
 
@@ -138,11 +139,12 @@ impl Sfs {
         env: Env,
         provider: Address,
         endpoint: String,
+        base: i128,
         price: i128,
         capacity: u64,
     ) -> Result<(), Error> {
         provider.require_auth();
-        if price < 0 {
+        if base < 0 || price < 0 {
             return Err(Error::InvalidAmount);
         }
         if endpoint.len() > MAX_ENDPOINT {
@@ -168,6 +170,7 @@ impl Sfs {
             &key,
             &Provider {
                 endpoint,
+                base,
                 price,
                 capacity,
                 used,
@@ -176,6 +179,7 @@ impl Sfs {
         );
         ProviderUpdated {
             provider,
+            base,
             price,
             capacity,
         }
@@ -207,20 +211,27 @@ impl Sfs {
     // --- deals ------------------------------------------------------------
 
     /// Offers one or more deals in a single step: either all are created or
-    /// none. Escrows `price * epochs` of each from `client`. Returns the ids.
-    pub fn create_deals(env: Env, client: Address, offers: Vec<Offer>) -> Result<Vec<u64>, Error> {
+    /// none. Escrows `price * epochs` of each from `client`.
+    ///
+    /// The client picks the ids, at random. A counter would be a storage key
+    /// that every client has to write, and transactions simulated at the same
+    /// time would then invalidate each other.
+    pub fn create_deals(env: Env, client: Address, offers: Vec<Offer>) -> Result<(), Error> {
         client.require_auth();
-        let mut next: u64 = env.storage().instance().get(&Key::DealCount).unwrap_or(0);
         let mut escrow = 0i128;
-        let mut ids = Vec::new(&env);
-        for Offer { provider, terms } in offers.iter() {
+        for Offer {
+            id,
+            provider,
+            terms,
+        } in offers.iter()
+        {
+            if env.storage().persistent().has(&Key::Deal(id)) {
+                return Err(Error::IdTaken);
+            }
             get_provider(&env, &provider)?;
             escrow = escrow
                 .checked_add(check_terms(&env, &terms)?)
                 .ok_or(Error::Overflow)?;
-            let id = next;
-            next += 1;
-            ids.push_back(id);
             let deal = Deal {
                 client: client.clone(),
                 provider: provider.clone(),
@@ -240,12 +251,10 @@ impl Sfs {
             }
             .publish(&env);
         }
-        env.storage().instance().set(&Key::DealCount, &next);
-        env.storage().instance().extend_ttl(30 * DAY, 60 * DAY);
         if escrow > 0 {
-            token(&env).transfer(&client, &env.current_contract_address(), &escrow);
+            token(&env).transfer(&client, env.current_contract_address(), &escrow);
         }
-        Ok(ids)
+        Ok(())
     }
 
     /// Withdraws an offer that was not accepted. The escrow goes to the
@@ -335,7 +344,12 @@ impl Sfs {
             seed: env.crypto().sha256(&preimage).into(),
         };
         put(&env, &Key::Beacon, &beacon, 30 * DAY);
-        env.storage().instance().extend_ttl(30 * DAY, 60 * DAY);
+        // Rent for the contract itself is its largest running cost. Every epoch
+        // buys two epochs, so no single caller ever gets a large bill.
+        let step = config(&env).epoch_ledgers.saturating_mul(2);
+        env.storage()
+            .instance()
+            .extend_ttl_with_limits((30 * DAY).max(step), 1, step);
         BeaconSet {
             epoch: now,
             seed: beacon.seed.clone(),
@@ -516,10 +530,6 @@ impl Sfs {
     pub fn deal(env: Env, id: u64) -> Result<Deal, Error> {
         get_deal(&env, id)
     }
-
-    pub fn deal_count(env: Env) -> u64 {
-        env.storage().instance().get(&Key::DealCount).unwrap_or(0)
-    }
 }
 
 fn config(env: &Env) -> Config {
@@ -539,7 +549,7 @@ fn epoch(env: &Env) -> u32 {
 /// the terms later on is bounded by the products checked here.
 fn check_terms(env: &Env, terms: &Terms) -> Result<i128, Error> {
     if terms.size == 0
-        || terms.size % merkle::LEAF_SIZE as u64 != 0
+        || !terms.size.is_multiple_of(merkle::LEAF_SIZE as u64)
         || terms.epochs == 0
         || terms.max_missed >= terms.epochs
         || terms.price < 0
