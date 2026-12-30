@@ -189,7 +189,7 @@ pub fn encode<W: Write>(
         .iter()
         .map(|t| ShardInfo {
             root: t.root().expect("at least one stripe was written"),
-            size: t.len() * crate::merkle::LEAF_SIZE as u64,
+            size: t.size(),
         })
         .collect();
     Ok(Encoded { len, shards })
@@ -302,7 +302,7 @@ pub fn rebuild<R: Read, W: Write>(
         .iter()
         .map(|t| ShardInfo {
             root: t.root().expect("at least one stripe was written"),
-            size: t.len() * crate::merkle::LEAF_SIZE as u64,
+            size: t.size(),
         })
         .collect())
 }

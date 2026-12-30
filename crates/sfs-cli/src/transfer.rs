@@ -7,7 +7,7 @@ use sfs_chain::{Address, Deal, Offer, Provider, Status, Terms};
 use sfs_core::{
     codec::{self, ShardInfo},
     index::Object,
-    merkle::Tree,
+    merkle::{CHUNK, Tree},
 };
 use std::{
     collections::HashSet,
@@ -305,7 +305,7 @@ async fn download(state: &State, http: &reqwest::Client, deal: &Deal, target: &P
             .context("the provider sent too much data")?;
         out.write_all(&chunk)?;
         partial.extend_from_slice(&chunk);
-        let whole = partial.len() / 1024 * 1024;
+        let whole = partial.len() / CHUNK * CHUNK;
         tree.push(&partial[..whole]);
         partial.drain(..whole);
     }

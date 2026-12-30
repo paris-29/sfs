@@ -70,7 +70,8 @@ scalar! {
     i128, "i128", ScVal::I128(n) => (i128::from(n.hi) << 64) | i128::from(n.lo);
     (), "nothing", ScVal::Void => ();
     Address, "address", ScVal::Address(a) => Address(a.clone());
-    String, "string", ScVal::String(s) => s.0.to_utf8_string_lossy();
+    // Anyone can put anything on chain, and these get printed to terminals.
+    String, "string", ScVal::String(s) => s.0.to_utf8_string_lossy().replace(char::is_control, "?");
     Vec<u8>, "bytes", ScVal::Bytes(b) => b.0.to_vec();
 }
 
@@ -116,6 +117,12 @@ mod tests {
         for n in [0, 1, -1, i128::MAX, i128::MIN, 1 << 64, -(1 << 64) - 5] {
             assert_eq!(i128::from_val(&ScVal::from(n)).unwrap(), n);
         }
+    }
+
+    #[test]
+    fn strings_cannot_control_the_terminal() {
+        let v = string("http://x/\x1b[2J\n").unwrap();
+        assert_eq!(String::from_val(&v).unwrap(), "http://x/?[2J?");
     }
 
     #[test]

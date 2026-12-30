@@ -18,6 +18,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const LINK: &str = "sfs1:";
+
 impl Terms {
     fn wishes(&self) -> Result<Wishes> {
         ensure!(self.epochs > 0, "--epochs must be at least 1");
@@ -155,7 +157,26 @@ pub fn ls(state: &State, path: &str) -> Result<()> {
 }
 
 pub async fn get(state: &State, path: &str, dest: &Path, force: bool) -> Result<()> {
-    let files = pack::plan(state.index.under(path), path, dest, force)?;
+    restore(state, &state.index, path, dest, force).await
+}
+
+pub fn share(state: &State, path: &str) -> Result<()> {
+    println!("{LINK}{}", hex::encode(state.index.share(path)?));
+    eprintln!("anyone with this link can read these files until their deals end");
+    Ok(())
+}
+
+pub async fn fetch(state: &State, link: &str, dest: &Path, force: bool) -> Result<()> {
+    let bytes = link
+        .trim()
+        .strip_prefix(LINK)
+        .and_then(|text| hex::decode(text).ok())
+        .context("this is not an SFS link")?;
+    restore(state, &Index::from_share(&bytes)?, "", dest, force).await
+}
+
+async fn restore(state: &State, index: &Index, path: &str, dest: &Path, force: bool) -> Result<()> {
+    let files = pack::plan(index.under(path), path, dest, force)?;
     ensure!(!files.is_empty(), "{path} is not stored");
     let count = files.len();
     let mut by_object: BTreeMap<u64, Vec<_>> = BTreeMap::new();
@@ -167,8 +188,7 @@ pub async fn get(state: &State, path: &str, dest: &Path, force: bool) -> Result<
     }
     for (id, files) in by_object {
         let dir = state.workdir()?;
-        let mut object =
-            transfer::fetch_object(state, &state.index.objects[&id], dir.path()).await?;
+        let mut object = transfer::fetch_object(state, &index.objects[&id], dir.path()).await?;
         tokio::task::block_in_place(|| pack::unpack(&mut object, &files))?;
     }
     println!("restored {count} files");

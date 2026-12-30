@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! shards/<root>        the data
-//! shards/<root>.tree   its leaf hashes, so proofs need not read all the data
+//! shards/<root>.tree   hashes of its chunks, so proofs need not read all the data
 //! deals/<id>           the root this deal is for
 //! tmp/                 uploads in progress
 //! ```
@@ -11,7 +11,7 @@
 //! its data is.
 
 use anyhow::{Context, Result, bail};
-use sfs_core::merkle::{Hash, LEAF_SIZE, Tree};
+use sfs_core::merkle::{CHUNK, Hash, Prover, Tree};
 use std::{
     fs::{self, File},
     io::{self, Write},
@@ -44,7 +44,7 @@ impl Incoming {
             .context("more data than the deal is for")?;
         self.file.write_all(data)?;
         self.partial.extend_from_slice(data);
-        let whole = self.partial.len() / LEAF_SIZE * LEAF_SIZE;
+        let whole = self.partial.len() / CHUNK * CHUNK;
         self.tree.push(&self.partial[..whole]);
         self.partial.drain(..whole);
         Ok(())
@@ -173,19 +173,18 @@ impl Store {
         File::open(self.shard(root))
     }
 
-    /// Leaves and Merkle paths for a challenge.
-    pub fn prove(&self, root: &Hash, indices: &[u64]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+    /// Answers a challenge.
+    pub fn prove(&self, root: &Hash, indices: &[u64]) -> Result<Vec<u8>> {
         let tree = Tree::from_bytes(&fs::read(self.tree(root))?).context("damaged tree file")?;
+        let prover = tree.prover();
         let data = self.read(root)?;
-        indices
-            .iter()
-            .zip(tree.paths(indices))
-            .map(|(index, path)| {
-                let mut leaf = vec![0; LEAF_SIZE];
-                data.read_exact_at(&mut leaf, index * LEAF_SIZE as u64)?;
-                Ok((leaf, path))
-            })
-            .collect()
+        let mut chunk = vec![0; CHUNK];
+        let mut out = Vec::new();
+        for index in indices {
+            data.read_exact_at(&mut chunk, Prover::chunk_offset(*index))?;
+            out.extend(prover.prove(*index, &chunk));
+        }
+        Ok(out)
     }
 }
 
@@ -227,15 +226,15 @@ mod tests {
     fn bad_uploads_leave_nothing_behind() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
-        let mut up = store.incoming(2048).unwrap();
-        up.write(&[1; 2048]).unwrap();
+        let mut up = store.incoming(8192).unwrap();
+        up.write(&[1; 8192]).unwrap();
         assert!(up.write(&[1]).is_err());
         drop(up);
-        let mut up = store.incoming(2048).unwrap();
-        up.write(&[1; 1024]).unwrap();
+        let mut up = store.incoming(8192).unwrap();
+        up.write(&[1; 4096]).unwrap();
         assert!(store.commit(1, &[0; 32], up).is_err());
-        let mut up = store.incoming(1024).unwrap();
-        up.write(&[1; 1024]).unwrap();
+        let mut up = store.incoming(4096).unwrap();
+        up.write(&[1; 4096]).unwrap();
         assert!(store.commit(1, &[0; 32], up).is_err());
         assert!(store.deals().unwrap().is_empty());
         assert_eq!(fs::read_dir(dir.path().join("tmp")).unwrap().count(), 0);
@@ -245,12 +244,13 @@ mod tests {
     fn proofs_carry_the_right_leaves() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
-        let data: Vec<u8> = (0..5u8).flat_map(|i| [i; 1024]).collect();
+        let data: Vec<u8> = (0..5u8).flat_map(|i| [i; CHUNK]).collect();
         let root = put(&store, 1, &data);
-        let proofs = store.prove(&root, &[3, 0, 4]).unwrap();
-        let first: Vec<u8> = proofs.iter().map(|p| p.0[0]).collect();
-        assert_eq!(first, [3, 0, 4]);
-        // Leaf 4 is unpaired on two levels.
-        assert_eq!(proofs[2].1.len(), 32);
+        let proof = store.prove(&root, &[4 * 32, 31]).unwrap();
+        // Chunk 4 is unpaired on two levels: 5 siblings inside it, 1 above.
+        let first = 128 + 6 * 32;
+        assert_eq!(proof[..128], [4; 128]);
+        assert_eq!(proof[first..first + 128], [0; 128]);
+        assert_eq!(proof.len(), first + 128 + 8 * 32);
     }
 }

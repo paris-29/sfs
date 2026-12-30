@@ -92,6 +92,51 @@ impl Index {
         gone.len()
     }
 
+    /// Packs the files at or below `path` into a self-contained link. Whoever
+    /// has it can read them, and there is no way to take that back.
+    pub fn share(&self, path: &str) -> Result<Vec<u8>> {
+        let path = path.trim_matches('/');
+        // Do not give away where the owner keeps the files.
+        let strip = path.rfind('/').map_or(0, |i| i + 1);
+        let mut objects: BTreeMap<u64, Vec<(String, File)>> = BTreeMap::new();
+        for (name, file) in self.under(path) {
+            objects
+                .entry(file.object)
+                .or_default()
+                .push((name[strip..].to_owned(), file.clone()));
+        }
+        let mut shared = Vec::new();
+        for (id, files) in objects {
+            // The key opens the whole object.
+            if self.files.values().filter(|f| f.object == id).count() != files.len() {
+                return Err(Error::SharedObject);
+            }
+            shared.push((&self.objects[&id], files));
+        }
+        if shared.is_empty() {
+            return Err(Error::Path(path.to_owned()));
+        }
+        let mut out = vec![VERSION];
+        out.extend(postcard::to_stdvec(&shared).expect("this is plain data"));
+        Ok(out)
+    }
+
+    /// Opens a link made by [`Index::share`].
+    pub fn from_share(bytes: &[u8]) -> Result<Self> {
+        let shared: Vec<(Object, Vec<(String, File)>)> = match bytes.split_first() {
+            Some((&VERSION, rest)) => {
+                postcard::from_bytes(rest).map_err(|e| Error::Index(e.to_string()))?
+            }
+            _ => return Err(Error::Index("unknown link format".into())),
+        };
+        let mut index = Index::default();
+        for (object, files) in shared {
+            index.insert(object, files)?;
+        }
+        index.check()?;
+        Ok(index)
+    }
+
     fn prune(&mut self) {
         let used: std::collections::BTreeSet<u64> = self.files.values().map(|f| f.object).collect();
         self.objects.retain(|id, _| used.contains(id));
@@ -110,15 +155,20 @@ impl Index {
                 index.version
             )));
         }
-        for (path, file) in &index.files {
+        index.check()?;
+        Ok(index)
+    }
+
+    fn check(&self) -> Result<()> {
+        for (path, file) in &self.files {
             check_path(path)?;
             let end = file.offset.checked_add(file.len);
-            let limit = index.objects.get(&file.object).map(|o| o.len);
+            let limit = self.objects.get(&file.object).map(|o| o.len);
             if end.is_none() || limit.is_none() || end > limit {
                 return Err(Error::Index(format!("{path} points outside its object")));
             }
         }
-        Ok(index)
+        Ok(())
     }
 }
 
@@ -192,6 +242,28 @@ mod tests {
         assert_eq!(ix.remove("dd"), 1);
         assert!(!ix.objects.contains_key(&a), "unused objects are dropped");
         assert_eq!(Index::from_bytes(&ix.to_bytes()).unwrap(), ix);
+    }
+
+    #[test]
+    fn links_carry_only_what_was_shared() {
+        let mut ix = Index::default();
+        let put = |ix: &mut Index, names: &[&str]| {
+            let files = names.iter().map(|n| (n.to_string(), file())).collect();
+            ix.insert(object(2), files).unwrap();
+        };
+        put(&mut ix, &["private/docs/a", "private/docs/b"]);
+        put(&mut ix, &["private/c"]);
+        let shared = Index::from_share(&ix.share("private/docs").unwrap()).unwrap();
+        let names: Vec<_> = shared.files.keys().collect();
+        assert_eq!(names, ["docs/a", "docs/b"]);
+        // The key of a's object would also open b.
+        assert!(matches!(
+            ix.share("private/docs/a"),
+            Err(Error::SharedObject)
+        ));
+        assert!(ix.share("nope").is_err());
+        assert!(Index::from_share(&[]).is_err());
+        assert!(Index::from_share(&[VERSION, 9]).is_err());
     }
 
     #[test]

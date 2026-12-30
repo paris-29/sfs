@@ -7,6 +7,9 @@
 //! the client along with a cut of the collateral.
 //!
 //! The contract has no owner, no fee and no upgrade path.
+//!
+//! Comments on contract items use `//`, not `///`: doc comments would become part
+//! of the Wasm, and everyone would pay rent for them.
 
 mod merkle;
 #[cfg(test)]
@@ -59,14 +62,6 @@ pub struct DealCancelled {
 }
 
 #[contractevent]
-pub struct Proven {
-    #[topic]
-    pub provider: Address,
-    pub id: u64,
-    pub epoch: u32,
-}
-
-#[contractevent]
 pub struct Settled {
     #[topic]
     pub provider: Address,
@@ -107,7 +102,7 @@ impl Sfs {
 
     // --- balances ---------------------------------------------------------
 
-    /// Moves tokens from `who` into their free balance, usable as collateral.
+    // Moves tokens from `who` into their free balance, usable as collateral.
     pub fn deposit(env: Env, who: Address, amount: i128) -> Result<i128, Error> {
         who.require_auth();
         if amount <= 0 {
@@ -117,7 +112,7 @@ impl Sfs {
         credit(&env, &who, amount)
     }
 
-    /// Pays out from `who`'s free balance: earnings, refunds or unused collateral.
+    // Pays out from `who`'s free balance: earnings, refunds or unused collateral.
     pub fn withdraw(env: Env, who: Address, amount: i128) -> Result<i128, Error> {
         who.require_auth();
         if amount <= 0 {
@@ -134,7 +129,7 @@ impl Sfs {
 
     // --- providers --------------------------------------------------------
 
-    /// Registers a provider or updates its listing.
+    // Registers a provider or updates its listing.
     pub fn register(
         env: Env,
         provider: Address,
@@ -191,7 +186,7 @@ impl Sfs {
         get_provider(&env, &provider)
     }
 
-    /// Lists providers in registration order.
+    // Lists providers in registration order.
     pub fn providers(env: Env, start: u32, limit: u32) -> Vec<ProviderInfo> {
         let count: u32 = env
             .storage()
@@ -210,12 +205,12 @@ impl Sfs {
 
     // --- deals ------------------------------------------------------------
 
-    /// Offers one or more deals in a single step: either all are created or
-    /// none. Escrows `price * epochs` of each from `client`.
-    ///
-    /// The client picks the ids, at random. A counter would be a storage key
-    /// that every client has to write, and transactions simulated at the same
-    /// time would then invalidate each other.
+    // Offers one or more deals in a single step: either all are created or
+    // none. Escrows `price * epochs` of each from `client`.
+    //
+    // The client picks the ids, at random. A counter would be a storage key
+    // that every client has to write, and transactions simulated at the same
+    // time would then invalidate each other.
     pub fn create_deals(env: Env, client: Address, offers: Vec<Offer>) -> Result<(), Error> {
         client.require_auth();
         let mut escrow = 0i128;
@@ -243,7 +238,7 @@ impl Sfs {
                 paid: 0,
                 missed: 0,
             };
-            put_deal(&env, id, &deal);
+            put_deal(&env, id, deal.clone());
             DealCreated {
                 provider,
                 client: client.clone(),
@@ -257,8 +252,8 @@ impl Sfs {
         Ok(())
     }
 
-    /// Withdraws an offer that was not accepted. The escrow goes to the
-    /// client's free balance.
+    // Withdraws an offer that was not accepted. The escrow goes to the
+    // client's free balance.
     pub fn cancel_deal(env: Env, id: u64) -> Result<(), Error> {
         let mut deal = get_deal(&env, id)?;
         deal.client.require_auth();
@@ -266,7 +261,7 @@ impl Sfs {
             return Err(Error::WrongStatus);
         }
         deal.status = Status::Cancelled;
-        put_deal(&env, id, &deal);
+        put_deal(&env, id, deal.clone());
         credit(
             &env,
             &deal.client,
@@ -280,9 +275,9 @@ impl Sfs {
         Ok(())
     }
 
-    /// Accepts a deal, locking collateral from the provider's free balance.
-    /// Proofs are due from the next epoch on. Only accept once the whole shard
-    /// has been received and its root checked.
+    // Accepts a deal, locking collateral from the provider's free balance.
+    // Proofs are due from the next epoch on. Only accept once the whole shard
+    // has been received and its root checked.
     pub fn accept_deal(env: Env, id: u64) -> Result<u32, Error> {
         let mut deal = get_deal(&env, id)?;
         deal.provider.require_auth();
@@ -311,7 +306,7 @@ impl Sfs {
 
         deal.status = Status::Active;
         deal.start = now + 1;
-        put_deal(&env, id, &deal);
+        put_deal(&env, id, deal.clone());
         DealAccepted {
             provider: deal.provider,
             id,
@@ -323,8 +318,8 @@ impl Sfs {
 
     // --- proofs -----------------------------------------------------------
 
-    /// Fixes the random seed for the current epoch. Anyone may call this. The
-    /// first call in an epoch wins and later ones change nothing.
+    // Fixes the random seed for the current epoch. Anyone may call this. The
+    // first call in an epoch wins and later ones change nothing.
     pub fn poke(env: Env) -> Beacon {
         let now = epoch(&env);
         let store = env.storage().persistent();
@@ -343,7 +338,7 @@ impl Sfs {
             epoch: now,
             seed: env.crypto().sha256(&preimage).into(),
         };
-        put(&env, &Key::Beacon, &beacon, 30 * DAY);
+        put(&env, &Key::Beacon, &beacon, config(&env).epoch_ledgers);
         // Rent for the contract itself is its largest running cost. Every epoch
         // buys two epochs, so no single caller ever gets a large bill.
         let step = config(&env).epoch_ledgers.saturating_mul(2);
@@ -358,7 +353,7 @@ impl Sfs {
         beacon
     }
 
-    /// The leaf indices that must be revealed for `id` in the current epoch.
+    // The leaf indices that must be revealed for `id` in the current epoch.
     pub fn challenge(env: Env, id: u64) -> Result<Vec<u64>, Error> {
         let deal = get_deal(&env, id)?;
         let seed = current_seed(&env)?;
@@ -369,59 +364,49 @@ impl Sfs {
         Ok(out)
     }
 
-    /// Proves possession for the current epoch. No authorisation is needed: a
-    /// valid proof can only help the provider.
-    pub fn prove(env: Env, id: u64, proofs: Vec<LeafProof>) -> Result<(), Error> {
-        let mut deal = get_deal(&env, id)?;
-        if deal.status != Status::Active {
-            return Err(Error::WrongStatus);
-        }
-        let now = epoch(&env);
-        if now < deal.start {
-            return Err(Error::NotStarted);
-        }
-        if now >= deal.start + deal.terms.epochs {
-            return Err(Error::DealEnded);
-        }
-        if deal.proven_through > now {
-            return Err(Error::AlreadyProven);
-        }
-        if (now - deal.start) - deal.proven > deal.terms.max_missed {
-            return Err(Error::DealFailed);
-        }
+    // Proves possession of any number of shards for the current epoch. If one
+    // proof is wrong, none count. No authorisation is needed: a valid proof can
+    // only help the provider. Emits no events, as the deals show the result.
+    pub fn prove(env: Env, proofs: Vec<Proof>) -> Result<(), Error> {
         let samples = config(&env).samples;
-        if proofs.len() != samples {
-            return Err(Error::InvalidProof);
-        }
         let seed = current_seed(&env)?;
-        let leaves = leaves(&deal);
-        for (i, proof) in proofs.iter().enumerate() {
-            let index = challenged_leaf(&env, &seed, id, i as u32, leaves);
-            if !merkle::verify(
-                &env,
-                &deal.terms.root,
-                leaves,
-                index,
-                &proof.data,
-                &proof.path,
-            ) {
+        let now = epoch(&env);
+        for Proof { id, data } in proofs.iter() {
+            let mut deal = get_deal(&env, id)?;
+            if deal.status != Status::Active {
+                return Err(Error::WrongStatus);
+            }
+            if now < deal.start {
+                return Err(Error::NotStarted);
+            }
+            if now >= deal.start + deal.terms.epochs {
+                return Err(Error::DealEnded);
+            }
+            if deal.proven_through > now {
+                return Err(Error::AlreadyProven);
+            }
+            if (now - deal.start) - deal.proven > deal.terms.max_missed {
+                return Err(Error::DealFailed);
+            }
+            let leaves = leaves(&deal);
+            let mut offset = 0;
+            for i in 0..samples {
+                let index = challenged_leaf(&env, &seed, id, i, leaves);
+                offset = merkle::verify(&env, &deal.terms.root, leaves, index, &data, offset)
+                    .ok_or(Error::InvalidProof)?;
+            }
+            if offset != data.len() {
                 return Err(Error::InvalidProof);
             }
+            deal.proven += 1;
+            deal.proven_through = now + 1;
+            put_deal(&env, id, deal);
         }
-        deal.proven += 1;
-        deal.proven_through = now + 1;
-        put_deal(&env, id, &deal);
-        Proven {
-            provider: deal.provider,
-            id,
-            epoch: now,
-        }
-        .publish(&env);
         Ok(())
     }
 
-    /// Accounts for all finished epochs. Anyone may call this at any time. It
-    /// closes the deal once it has run its course or failed.
+    // Accounts for all finished epochs. Anyone may call this at any time. It
+    // closes the deal once it has run its course or failed.
     pub fn settle(env: Env, id: u64) -> Result<Status, Error> {
         let mut deal = get_deal(&env, id)?;
         if deal.status != Status::Active {
@@ -470,7 +455,7 @@ impl Sfs {
                 u32::MAX,
             );
         }
-        put_deal(&env, id, &deal);
+        put_deal(&env, id, deal.clone());
         credit(&env, &deal.provider, earned + released)?;
         credit(&env, &deal.client, refunded + slashed)?;
         Settled {
@@ -488,8 +473,8 @@ impl Sfs {
 
     // --- index pointer ----------------------------------------------------
 
-    /// Points `owner`'s account at a new file index. `version` must be the
-    /// current version, so two devices cannot silently overwrite each other.
+    // Points `owner`'s account at a new file index. `version` must be the
+    // current version, so two devices cannot silently overwrite each other.
     pub fn set_head(env: Env, owner: Address, version: u32, data: Bytes) -> Result<u32, Error> {
         owner.require_auth();
         if data.len() > MAX_HEAD {
@@ -545,8 +530,8 @@ fn epoch(env: &Env) -> u32 {
     (env.ledger().sequence() - c.genesis) / c.epoch_ledgers
 }
 
-/// Validates `terms` and returns the amount to escrow. Everything computed from
-/// the terms later on is bounded by the products checked here.
+// Validates `terms` and returns the amount to escrow. Everything computed from
+// the terms later on is bounded by the products checked here.
 fn check_terms(env: &Env, terms: &Terms) -> Result<i128, Error> {
     if terms.size == 0
         || !terms.size.is_multiple_of(merkle::LEAF_SIZE as u64)
@@ -581,8 +566,8 @@ fn leaves(deal: &Deal) -> u64 {
     deal.terms.size / merkle::LEAF_SIZE as u64
 }
 
-/// The deal id is part of the hash, so two providers holding the same shard get
-/// different challenges and cannot copy each other's proofs.
+// The deal id is part of the hash, so two providers holding the same shard get
+// different challenges and cannot copy each other's proofs.
 fn challenged_leaf(env: &Env, seed: &BytesN<32>, id: u64, i: u32, leaves: u64) -> u64 {
     let mut preimage: Bytes = seed.clone().into();
     preimage.extend_from_array(&id.to_be_bytes());
@@ -603,29 +588,33 @@ fn get_provider(env: &Env, address: &Address) -> Result<Provider, Error> {
 fn get_deal(env: &Env, id: u64) -> Result<Deal, Error> {
     env.storage()
         .persistent()
-        .get(&Key::Deal(id))
+        .get::<_, Record>(&Key::Deal(id))
+        .map(Deal::from)
         .ok_or(Error::DealNotFound)
 }
 
-fn put_deal(env: &Env, id: u64, deal: &Deal) {
-    let c = config(env);
+fn put_deal(env: &Env, id: u64, deal: Deal) {
     let last = match deal.status {
         Status::Pending => deal.terms.accept_by + deal.terms.epochs + 1,
         Status::Active => deal.start + deal.terms.epochs,
+        // Closed. Nobody needs to pay for keeping it around.
         _ => 0,
     };
-    let remaining = last.saturating_sub(epoch(env)) * c.epoch_ledgers;
-    put(env, &Key::Deal(id), deal, remaining.saturating_add(7 * DAY));
+    let left = last.saturating_sub(epoch(env)) * config(env).epoch_ledgers;
+    put(env, &Key::Deal(id), &Record::from(deal), left);
 }
 
-/// Stores `value` and keeps it live for roughly `ttl` more ledgers. Rent is only
-/// topped up when less than half is left. Entries that do run out are archived
-/// by the network, not lost, and are restored on their next use.
+// Stores `value` and keeps it live for up to `ttl` more ledgers, at most 30
+// days at a time. Rent is only topped up when less than half is left. Entries
+// that do run out are archived by the network, not lost, and are restored on
+// their next use.
 fn put<V: IntoVal<Env, Val>>(env: &Env, key: &Key, value: &V, ttl: u32) {
     let store = env.storage().persistent();
     store.set(key, value);
-    let ttl = ttl.min(60 * DAY).min(env.storage().max_ttl());
-    store.extend_ttl(key, ttl / 2, ttl);
+    let ttl = ttl.min(30 * DAY).min(env.storage().max_ttl());
+    if ttl > 0 {
+        store.extend_ttl(key, ttl / 2, ttl);
+    }
 }
 
 fn balance(env: &Env, who: &Address) -> i128 {

@@ -48,6 +48,18 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Print a link with which anyone can read a file or directory
+    Share { path: String },
+    /// Restore files from a link
+    Fetch {
+        link: String,
+        /// Directory to restore into
+        #[arg(default_value = ".")]
+        dest: PathBuf,
+        /// Replace existing files
+        #[arg(long)]
+        force: bool,
+    },
     /// Forget files. Deals run until they end, as they are already paid for
     Rm { path: String },
     /// Check every shard on chain and with its provider
@@ -168,6 +180,8 @@ async fn main() -> Result<()> {
         Command::Put(args) => commands::put(s, args).await,
         Command::Ls { path } => commands::ls(s, &path),
         Command::Get { path, dest, force } => commands::get(s, &path, &dest, force).await,
+        Command::Share { path } => commands::share(s, &path),
+        Command::Fetch { link, dest, force } => commands::fetch(s, &link, &dest, force).await,
         Command::Rm { path } => commands::rm(s, &path),
         Command::Status => commands::status(s).await,
         Command::Repair(terms) => commands::repair(s, terms).await,

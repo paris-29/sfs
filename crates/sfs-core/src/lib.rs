@@ -22,6 +22,10 @@ pub enum Error {
     Layout(&'static str),
     #[error("invalid path {0:?}")]
     Path(String),
+    #[error(
+        "these files were stored together with others, and a link would open all of them. Store them again on their own first"
+    )]
+    SharedObject,
     #[error("cannot read index: {0}")]
     Index(String),
     #[error("erasure coding failed: {0}")]

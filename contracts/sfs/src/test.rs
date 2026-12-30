@@ -13,15 +13,15 @@ const SAMPLES: u32 = 4;
 
 /// Straightforward Merkle tree, written independently of the verifier.
 struct Shard {
-    data: StdVec<[u8; 1024]>,
+    data: StdVec<[u8; 128]>,
     levels: StdVec<StdVec<BytesN<32>>>,
 }
 
 impl Shard {
     fn new(env: &Env, leaves: usize, tag: u8) -> Self {
-        let data: StdVec<[u8; 1024]> = (0..leaves)
+        let data: StdVec<[u8; 128]> = (0..leaves)
             .map(|i| {
-                let mut d = [tag; 1024];
+                let mut d = [tag; 128];
                 d[..8].copy_from_slice(&(i as u64).to_le_bytes());
                 d
             })
@@ -58,19 +58,16 @@ impl Shard {
         self.levels.last().unwrap()[0].clone()
     }
 
-    fn proof(&self, env: &Env, index: u64) -> LeafProof {
-        let mut path = Bytes::new(env);
+    fn proof(&self, env: &Env, index: u64) -> Bytes {
+        let mut out = Bytes::from_array(env, &self.data[index as usize]);
         let mut i = index as usize;
         for level in &self.levels[..self.levels.len() - 1] {
             if let Some(s) = level.get(i ^ 1) {
-                path.append(&s.clone().into());
+                out.append(&s.clone().into());
             }
             i /= 2;
         }
-        LeafProof {
-            data: Bytes::from_array(env, &self.data[index as usize]),
-            path,
-        }
+        out
     }
 }
 
@@ -121,7 +118,7 @@ impl T {
     fn terms(&self) -> Terms {
         Terms {
             root: self.shard.root(),
-            size: 13 * 1024,
+            size: 13 * 128,
             epochs: 5,
             price: 100,
             collateral: 900,
@@ -162,17 +159,22 @@ impl T {
         self.env.ledger().set_sequence_number(l + EPOCH);
     }
 
-    fn proofs(&self, id: u64) -> Vec<LeafProof> {
-        let mut out = Vec::new(&self.env);
+    fn proof(&self, id: u64) -> Bytes {
+        let mut out = Bytes::new(&self.env);
         for i in self.sfs.challenge(&id).iter() {
-            out.push_back(self.shard.proof(&self.env, i));
+            out.append(&self.shard.proof(&self.env, i));
         }
         out
     }
 
+    fn proofs(&self, id: u64) -> Vec<Proof> {
+        let data = self.proof(id);
+        vec![&self.env, Proof { id, data }]
+    }
+
     fn prove(&self, id: u64) {
         self.sfs.poke();
-        self.sfs.prove(&id, &self.proofs(id));
+        self.sfs.prove(&self.proofs(id));
     }
 }
 
@@ -229,10 +231,7 @@ fn too_many_misses_fail_the_deal() {
         t.next_epoch();
     }
     t.sfs.poke();
-    assert_eq!(
-        t.sfs.try_prove(&id, &t.proofs(id)),
-        Err(Ok(Error::DealFailed))
-    );
+    assert_eq!(t.sfs.try_prove(&t.proofs(id)), Err(Ok(Error::DealFailed)));
     assert_eq!(t.sfs.settle(&id), Status::Failed);
     assert_eq!(t.sfs.balance(&t.client), 400 + 900);
     assert_eq!(t.sfs.balance(&t.provider), 9_100 + 100);
@@ -245,26 +244,20 @@ fn proof_timing_is_enforced() {
     let t = T::new();
     let id = t.active();
     t.sfs.poke();
-    assert_eq!(
-        t.sfs.try_prove(&id, &t.proofs(id)),
-        Err(Ok(Error::NotStarted))
-    );
+    assert_eq!(t.sfs.try_prove(&t.proofs(id)), Err(Ok(Error::NotStarted)));
     let stale = t.proofs(id);
     t.next_epoch();
-    assert_eq!(t.sfs.try_prove(&id, &stale), Err(Ok(Error::NoBeacon)));
+    assert_eq!(t.sfs.try_prove(&stale), Err(Ok(Error::NoBeacon)));
     t.prove(id);
     assert_eq!(
-        t.sfs.try_prove(&id, &t.proofs(id)),
+        t.sfs.try_prove(&t.proofs(id)),
         Err(Ok(Error::AlreadyProven))
     );
     for _ in 0..5 {
         t.next_epoch();
     }
     t.sfs.poke();
-    assert_eq!(
-        t.sfs.try_prove(&id, &t.proofs(id)),
-        Err(Ok(Error::DealEnded))
-    );
+    assert_eq!(t.sfs.try_prove(&t.proofs(id)), Err(Ok(Error::DealEnded)));
 }
 
 #[test]
@@ -273,40 +266,58 @@ fn bad_proofs_are_rejected() {
     let id = t.active();
     t.next_epoch();
     t.sfs.poke();
-    let good = t.proofs(id);
-    let reject = |p: &Vec<LeafProof>| {
-        assert_eq!(t.sfs.try_prove(&id, p), Err(Ok(Error::InvalidProof)));
-    };
-    reject(&vec![&t.env]);
+    let good = t.proof(id);
+    let submit = |data: Bytes| t.sfs.try_prove(&vec![&t.env, Proof { id, data }]);
+    let reject = |data| assert_eq!(submit(data), Err(Ok(Error::InvalidProof)));
+
+    reject(Bytes::new(&t.env));
+    // Every part matters: leaves and hashes, first and last.
+    for at in [0, 127, 128, good.len() / 2, good.len() - 1] {
+        let mut bad = good.clone();
+        bad.set(at, bad.get(at).unwrap() ^ 1);
+        reject(bad);
+    }
+    let mut long = good.clone();
+    long.push_back(0);
+    reject(long);
     let mut short = good.clone();
     short.pop_back();
-    reject(&short);
+    reject(short);
 
-    let mut p = good.get(0).unwrap();
-    p.data.set(1000, p.data.get(1000).unwrap() ^ 1);
-    let mut bad = good.clone();
-    bad.set(0, p);
-    reject(&bad);
+    // Right data, wrong positions.
+    let mut wrong = Bytes::new(&t.env);
+    for i in t.sfs.challenge(&id).iter() {
+        wrong.append(&t.shard.proof(&t.env, (i + 1) % 13));
+    }
+    reject(wrong);
 
-    let mut p = good.get(3).unwrap();
-    p.path.push_back(0);
-    let mut bad = good.clone();
-    bad.set(3, p);
-    reject(&bad);
+    submit(good).unwrap().unwrap();
+}
 
-    let mut p = good.get(3).unwrap();
-    p.path.pop_back();
-    let mut bad = good.clone();
-    bad.set(3, p);
-    reject(&bad);
-
-    // Right data, wrong position.
-    let asked = t.sfs.challenge(&id).get(0).unwrap();
-    let mut bad = good.clone();
-    bad.set(0, t.shard.proof(&t.env, (asked + 1) % 13));
-    reject(&bad);
-
-    t.sfs.prove(&id, &good);
+#[test]
+fn proofs_can_be_batched() {
+    let t = T::new();
+    let (a, b) = (t.active(), t.active());
+    t.next_epoch();
+    t.sfs.poke();
+    let proof = |id| Proof {
+        id,
+        data: t.proof(id),
+    };
+    // One bad proof undoes the rest, and a deal counts once.
+    let mut bad = proof(b);
+    bad.data.set(0, bad.data.get(0).unwrap() ^ 1);
+    assert_eq!(
+        t.sfs.try_prove(&vec![&t.env, proof(a), bad]),
+        Err(Ok(Error::InvalidProof))
+    );
+    assert_eq!(
+        t.sfs.try_prove(&vec![&t.env, proof(a), proof(a)]),
+        Err(Ok(Error::AlreadyProven))
+    );
+    assert_eq!(t.sfs.deal(&a).proven, 0);
+    t.sfs.prove(&vec![&t.env, proof(a), proof(b)]);
+    assert_eq!((t.sfs.deal(&a).proven, t.sfs.deal(&b).proven), (1, 1));
 }
 
 #[test]
@@ -530,24 +541,9 @@ fn merkle_verifies_all_shapes() {
         let s = Shard::new(&env, n, 3);
         for i in 0..n as u64 {
             let p = s.proof(&env, i);
-            assert!(merkle::verify(
-                &env,
-                &s.root(),
-                n as u64,
-                i,
-                &p.data,
-                &p.path
-            ));
-            for j in (0..n as u64).filter(|j| *j != i) {
-                assert!(!merkle::verify(
-                    &env,
-                    &s.root(),
-                    n as u64,
-                    j,
-                    &p.data,
-                    &p.path
-                ));
-            }
+            let check = |j| merkle::verify(&env, &s.root(), n as u64, j, &p, 0);
+            assert_eq!(check(i), Some(p.len()));
+            assert!((0..n as u64).all(|j| j == i || check(j).is_none()));
         }
     }
 }
@@ -556,9 +552,10 @@ fn merkle_verifies_all_shapes() {
 #[test]
 fn merkle_matches_the_client() {
     let env = Env::default();
-    let root = Shard::new(&env, 13, 7).root().to_array();
+    env.cost_estimate().budget().reset_unlimited();
+    let root = Shard::new(&env, 96, 7).root().to_array();
     let hex: std::string::String = root.iter().map(|b| std::format!("{b:02x}")).collect();
-    assert_eq!(hex, include_str!("../../../testdata/merkle13.txt").trim());
+    assert_eq!(hex, include_str!("../../../testdata/merkle96.txt").trim());
 }
 
 /// Random deals, proofs, misses and settlements. After every step the contract
@@ -596,7 +593,7 @@ fn money_is_conserved() {
                     2 if rnd(4) == 0 => drop(t.sfs.try_cancel_deal(id)),
                     3..=5 => {
                         t.sfs.poke();
-                        drop(t.sfs.try_prove(id, &t.proofs(*id)));
+                        drop(t.sfs.try_prove(&t.proofs(*id)));
                     }
                     _ => {}
                 }

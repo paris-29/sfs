@@ -1,32 +1,32 @@
 use soroban_sdk::{contracterror, contracttype, Address, Bytes, BytesN, String};
 
-/// Fixed at deployment. There is no admin and no way to change these.
+// Fixed at deployment. There is no admin and no way to change these.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
-    /// Token used for payment and collateral.
+    // Token used for payment and collateral.
     pub token: Address,
-    /// Ledger sequence at which epoch 0 begins.
+    // Ledger sequence at which epoch 0 begins.
     pub genesis: u32,
-    /// Length of an epoch in ledgers.
+    // Length of an epoch in ledgers.
     pub epoch_ledgers: u32,
-    /// Number of leaves each proof must reveal.
+    // Number of leaves each proof must reveal.
     pub samples: u32,
 }
 
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Provider {
-    /// Base URL of the provider's node.
+    // Base URL of the provider's node.
     pub endpoint: String,
-    /// Asking price per deal per epoch, whatever its size. Covers the fee of
-    /// the proof transaction. In the token's smallest unit.
+    // Asking price per deal per epoch, whatever its size. Covers the fee of
+    // the proof transaction. In the token's smallest unit.
     pub base: i128,
-    /// Asking price per MiB per epoch, on top of `base`.
+    // Asking price per MiB per epoch, on top of `base`.
     pub price: i128,
-    /// Bytes the provider is willing to hold. 0 means "not accepting deals".
+    // Bytes the provider is willing to hold. 0 means "not accepting deals".
     pub capacity: u64,
-    /// Bytes committed to active deals.
+    // Bytes committed to active deals.
     pub used: u64,
 }
 
@@ -37,30 +37,30 @@ pub struct ProviderInfo {
     pub provider: Provider,
 }
 
-/// What a client offers and a provider agrees to.
+// What a client offers and a provider agrees to.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Terms {
-    /// Merkle root of the shard.
+    // Merkle root of the shard.
     pub root: BytesN<32>,
-    /// Shard size in bytes, a non-zero multiple of 1024.
+    // Shard size in bytes, a non-zero multiple of 128.
     pub size: u64,
-    /// Number of epochs the shard must be stored for.
+    // Number of epochs the shard must be stored for.
     pub epochs: u32,
-    /// Payment per proven epoch.
+    // Payment per proven epoch.
     pub price: i128,
-    /// Amount the provider locks when accepting.
+    // Amount the provider locks when accepting.
     pub collateral: i128,
-    /// Missed epochs tolerated. One more and the deal fails.
+    // Missed epochs tolerated. One more and the deal fails.
     pub max_missed: u32,
-    /// Last epoch in which the provider may accept.
+    // Last epoch in which the provider may accept.
     pub accept_by: u32,
 }
 
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Offer {
-    /// Chosen at random by the client. Must be unused.
+    // Chosen at random by the client. Must be unused.
     pub id: u64,
     pub provider: Address,
     pub terms: Terms,
@@ -84,16 +84,85 @@ pub struct Deal {
     pub provider: Address,
     pub terms: Terms,
     pub status: Status,
-    /// First epoch that needs a proof. Meaningless while pending.
+    // First epoch that needs a proof. Meaningless while pending.
     pub start: u32,
-    /// Epochs proven so far.
+    // Epochs proven so far.
     pub proven: u32,
-    /// Last epoch proven, plus one. 0 means none.
+    // Last epoch proven, plus one. 0 means none.
     pub proven_through: u32,
-    /// Proven epochs already paid out.
+    // Proven epochs already paid out.
     pub paid: u32,
-    /// Missed epochs already refunded and slashed.
+    // Missed epochs already refunded and slashed.
     pub missed: u32,
+}
+
+// A deal as it is stored. Named fields would put every name into every entry,
+// and rent is paid by the byte, so this has none.
+#[contracttype]
+#[derive(Clone)]
+pub struct Record(
+    pub Address,
+    pub Address,
+    pub BytesN<32>,
+    pub u64,
+    pub u32,
+    pub i128,
+    pub i128,
+    pub u32,
+    pub u32,
+    pub Status,
+    pub u32,
+    pub u32,
+    pub u32,
+    pub u32,
+    pub u32,
+);
+
+impl From<Deal> for Record {
+    fn from(d: Deal) -> Self {
+        let t = d.terms;
+        Record(
+            d.client,
+            d.provider,
+            t.root,
+            t.size,
+            t.epochs,
+            t.price,
+            t.collateral,
+            t.max_missed,
+            t.accept_by,
+            d.status,
+            d.start,
+            d.proven,
+            d.proven_through,
+            d.paid,
+            d.missed,
+        )
+    }
+}
+
+impl From<Record> for Deal {
+    fn from(r: Record) -> Self {
+        Deal {
+            client: r.0,
+            provider: r.1,
+            terms: Terms {
+                root: r.2,
+                size: r.3,
+                epochs: r.4,
+                price: r.5,
+                collateral: r.6,
+                max_missed: r.7,
+                accept_by: r.8,
+            },
+            status: r.9,
+            start: r.10,
+            proven: r.11,
+            proven_through: r.12,
+            paid: r.13,
+            missed: r.14,
+        }
+    }
 }
 
 #[contracttype]
@@ -103,15 +172,17 @@ pub struct Beacon {
     pub seed: BytesN<32>,
 }
 
+// Proof of possession for one deal.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
-pub struct LeafProof {
+pub struct Proof {
+    pub id: u64,
+    // For each challenged leaf in order: its 128 bytes, then its sibling
+    // hashes from bottom to top. Nothing in between.
     pub data: Bytes,
-    /// Sibling hashes, bottom to top, concatenated.
-    pub path: Bytes,
 }
 
-/// An account's pointer to its (encrypted) file index.
+// An account's pointer to its (encrypted) file index.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Head {

@@ -3,6 +3,7 @@
 # recover from the key alone, get paid. Takes about three minutes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+export RUST_LOG=${RUST_LOG:-info,sfs_chain=debug}
 export SFS_DEV_DIR=${SFS_DEV_DIR:-$PWD/.sfs/e2e} SFS_DEV_PORT=${SFS_DEV_PORT:-8124} SFS_DEV_NODE_PORT=${SFS_DEV_NODE_PORT:-7200}
 source scripts/devnet.sh
 
@@ -20,9 +21,9 @@ trap finish EXIT
 
 step() { printf '\n== %s (%ss)\n' "$1" "$SECONDS"; }
 fail() { echo "$1" >&2; exit 1; }
-alice() { target/debug/sfs --home "$T/alice" "$@"; }
+alice() { target/debug/sfs --home "$T/alice" "$@" 2> >(tee -a "$DEV/alice.log" | grep -v DEBUG >&2); }
 stop_node() { kill "$(cat "$DEV/node$1/pid")"; }
-proofs() { cat "$DEV"/node*/log | grep -c ' proven' || true; }
+proofs() { cat "$DEV"/node*/log | sed -n 's/.*proven \([0-9]*\) deals.*/\1/p' | awk '{n+=$1} END {print n+0}'; }
 same() { diff -r "$1" "$2" || fail "$1 and $2 differ"; }
 
 step "starting network, contract and 6 nodes"
@@ -62,6 +63,19 @@ wait_for 120 "12 proofs" enough_proofs
 echo "$(proofs) proofs accepted"
 if grep -h 'cannot prove' "$DEV"/node*/log; then fail "a proof failed"; fi
 alice status
+
+step "sharing by link"
+link=$(alice share data)
+target/debug/sfs --home "$T/carol" init >/dev/null
+target/debug/sfs --home "$T/carol" fetch "$link" "$T/out5"
+same "$T/data" "$T/out5/data"
+if alice share data/hello.txt 2>/dev/null; then fail "shared the key of other files"; fi
+
+step "renewing"
+alice renew --within 200 --epochs 120 --max-missed 1 | tee "$T/renew"
+grep -q 'renewed 4 deals' "$T/renew" || fail "expected 4 renewals"
+alice get data "$T/out6"
+same "$T/data" "$T/out6/data"
 
 step "losing two of four shards"
 # The cheapest four hold the data. One goes offline, one loses its disk.

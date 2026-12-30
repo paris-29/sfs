@@ -235,19 +235,13 @@ impl Client {
         Ok(())
     }
 
-    /// Each proof is a leaf and its Merkle path.
-    pub async fn prove(&self, id: u64, proofs: Vec<(Vec<u8>, Vec<u8>)>) -> Result<()> {
+    /// Proves any number of deals. If one proof is refused, none count.
+    pub async fn prove(&self, proofs: Vec<(u64, Vec<u8>)>) -> Result<()> {
         let proofs = proofs
             .into_iter()
-            .map(|(data, path)| {
-                val::map(vec![
-                    ("data", val::bytes(data)?),
-                    ("path", val::bytes(path)?),
-                ])
-            })
+            .map(|(id, data)| val::map(vec![("id", id.into()), ("data", val::bytes(data)?)]))
             .collect::<Result<_>>()?;
-        self.invoke("prove", vec![id.into(), val::vec(proofs)?])
-            .await
+        self.invoke("prove", vec![val::vec(proofs)?]).await
     }
 
     pub async fn settle(&self, id: u64) -> Result<Status> {

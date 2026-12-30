@@ -76,7 +76,7 @@ struct Run {
     endpoint: String,
     /// Asking price per deal per epoch, in whole tokens. Should cover the fee of
     /// one proof transaction, which does not depend on the size of the shard
-    #[arg(long, env = "SFS_BASE_PRICE", default_value = "0.005")]
+    #[arg(long, env = "SFS_BASE_PRICE", default_value = "0.001")]
     base_price: String,
     /// Asking price per MiB per epoch, on top of the base price
     #[arg(long, env = "SFS_PRICE")]
@@ -190,11 +190,12 @@ async fn run(chain: Client, args: Run) -> Result<()> {
     });
     tracing::info!(address = %me, listen = %args.listen, "node is running");
 
-    let prover = prover::run(
+    let prover = prover::Prover::new(
         node.clone(),
         Duration::from_secs(args.poll_seconds.max(1)),
         args.settle_every.max(1),
-    );
+    )
+    .run();
     let server = axum::serve(listener, api::router(node)).with_graceful_shutdown(shutdown());
     tokio::select! {
         r = server => r.context("the HTTP server stopped"),
