@@ -1,0 +1,57 @@
+# Threat model
+
+What SFS protects against, and what it does not. Please read the second part
+before you rely on it.
+
+## What holds
+
+- **Providers cannot read your data.** They only see ciphertext. They do learn its
+  approximate size, your Stellar address and when you access it.
+- **Providers cannot change your data unnoticed.** Downloads are checked against
+  the Merkle root on chain, then every block is authenticated.
+- **Providers cannot get paid for data they have thrown away.** Apart from luck:
+  see the next section.
+- **Nobody can take your money.** The contract has no owner, no upgrade path and
+  no fees. Escrow leaves it only by the rules in [PROTOCOL.md](PROTOCOL.md).
+- **A provider cannot be tricked into a bad deal.** It accepts only after it has
+  the data and has checked it.
+
+## What does not
+
+- **Proofs show possession, not redundancy.** One operator can run several nodes
+  under different addresses and keep just enough shards to recompute the others.
+  Your real redundancy may be lower than it looks. Filecoin solves this with
+  expensive sealing. SFS does not solve it.
+- **Losing a small part goes unnoticed for a while.** Each epoch checks a few
+  random leaves. A provider that lost a share `f` passes one epoch with
+  probability `(1-f)^samples`. With 4 samples:
+
+  | lost | caught within 1 epoch | 10 epochs | 30 epochs |
+  |---|---|---|---|
+  | 50% | 94% | ~100% | ~100% |
+  | 10% | 34% | 99% | ~100% |
+  | 1% | 4% | 33% | 70% |
+
+- **Nobody is forced to serve downloads.** A provider can prove possession and
+  still refuse to hand out the data. Its shard then counts as bad in
+  `sfs status`, and `sfs repair` replaces it, but you are not compensated.
+- **The random seed can be influenced a little.** A provider can send `poke`
+  through a contract that reverts if it dislikes the seed, and try again in the
+  next ledger. It loses this game as soon as anyone else pokes, which honest
+  nodes do at the start of every epoch. The validator that builds a ledger has
+  some influence on the PRNG as well.
+- **Someone has to be online.** SFS does not repair or renew by itself. If you do
+  not run `sfs repair` and `sfs renew`, data disappears when deals end or too
+  many providers leave.
+- **The secret key is a single point of failure.** Whoever has it can read
+  everything. If it is lost, so is everything that is not in the local index.
+- **Deleting is not erasing.** `sfs rm` forgets the key. Providers keep the
+  ciphertext until the deal ends, or for longer if they like.
+- **Share links cannot be revoked.**
+- **Registration can be spammed.** Listing a provider only costs a transaction
+  fee. Clients ignore listings whose node does not answer with the right address.
+
+## Status
+
+The contract, the cryptography and the nodes have **not been audited**. Use
+testnet.
