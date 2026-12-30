@@ -1,0 +1,18 @@
+[package]
+name = "sfs-chain"
+description = "Client for the SFS contract on Stellar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ed25519-dalek.workspace = true
+getrandom.workspace = true
+sha2.workspace = true
+stellar-rpc-client.workspace = true
+stellar-strkey.workspace = true
+stellar-xdr.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
