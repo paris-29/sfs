@@ -1,13 +1,25 @@
 # Running on testnet
 
-There is no official SFS deployment yet, so the first step is your own. Testnet is
-reset every few months, which deletes contracts, deals and balances. Do not keep
-anything there that you need.
+The contract is deployed at
+[`CCWTOTF2WGWPSJKMTQDJYM7IZ76VCSQDQLMQJO2G47VYOY52JOZOJN2I`](https://stellar.expert/explorer/testnet/contract/CCWTOTF2WGWPSJKMTQDJYM7IZ76VCSQDQLMQJO2G47VYOY52JOZOJN2I)
+(details in [`deployments/testnet.json`](../deployments/testnet.json)). No public
+providers are running yet, so you need to run your own.
+
+Testnet is reset every few months, which deletes contracts, deals and balances. Do
+not keep anything there that you need.
 
 You need Rust 1.93, the `wasm32v1-none` target and
 [stellar-cli](https://github.com/stellar/stellar-cli) 30 or newer.
 
-## 1. Deploy the contract
+## 1. Choose a contract
+
+To use the existing one:
+
+```sh
+export SFS_CONTRACT=CCWTOTF2WGWPSJKMTQDJYM7IZ76VCSQDQLMQJO2G47VYOY52JOZOJN2I
+```
+
+Or deploy your own:
 
 ```sh
 stellar keys generate sfs-deployer --network testnet --fund

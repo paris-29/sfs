@@ -48,12 +48,13 @@ replication, storing file contents on chain.
 
 ## Status
 
-Works end to end on a local network with testnet's limits. Not deployed anywhere
-yet, and not audited.
+Works end to end on a local network with testnet's limits. The contract is on
+testnet (see `deployments/testnet.json`), but no public providers run yet. Not
+audited.
 
 ## Next
 
-1. Public testnet deployment with providers on different machines
+1. Public testnet providers on different machines
 2. Automatic renewal and repair in the background
 3. Partial downloads, so that one file does not need the whole object
 4. Payment for downloads
