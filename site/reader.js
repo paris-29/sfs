@@ -7,12 +7,14 @@ const NETWORKS = {
     passphrase: "Test SDF Network ; September 2015",
     rpc: "https://soroban-testnet.stellar.org",
     friendbot: "https://friendbot.stellar.org/",
+    explorer: "https://stellar.expert/explorer/testnet",
     /*TESTNET*/
   },
   mainnet: {
     name: "Mainnet",
     passphrase: "Public Global Stellar Network ; September 2015",
     rpc: "https://mainnet.sorobanrpc.com",
+    explorer: "https://stellar.expert/explorer/public",
   },
   local: {
     name: "This computer",
@@ -28,6 +30,8 @@ const hexOf = (bytes) =>
 
 /** Whole days in a number of ledgers. */
 const daysOf = (ledgers) => Math.max(0, Math.floor((ledgers * 5) / 86400));
+
+const pause = (ms) => new Promise((go) => setTimeout(go, ms));
 
 /** First bytes of a network's id, as links carry them. */
 async function networkId(passphrase) {
@@ -83,25 +87,42 @@ class Reader {
   }
 
   async rpc(method, params) {
-    let response;
-    try {
-      response = await this.get(this.url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-      });
-    } catch {
-      throw new Error(`no answer from ${this.url}`);
+    // Asking again is safe, also for sending: a transaction can only happen once.
+    let problem;
+    for (const wait of [0, 700, 2000]) {
+      if (wait) await pause(wait);
+      let response;
+      try {
+        response = await this.get(this.url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+          signal: AbortSignal.timeout(20_000),
+        });
+      } catch {
+        problem = globalThis.navigator?.onLine === false
+          ? "you are offline. Check your internet connection"
+          : `no answer from ${this.url}. Try again in a minute`;
+        continue;
+      }
+      if (response.status === 429 || response.status >= 500) {
+        problem = "the Stellar server is busy. Try again in a minute";
+        continue;
+      }
+      const reply = await response.json().catch(() => null);
+      if (!reply) throw new Error(`${this.url} is not a Stellar server`);
+      if (reply.error) throw new Error(`the Stellar server says: ${reply.error.message}`);
+      return reply.result;
     }
-    const reply = await response.json();
-    if (reply.error) throw new Error(`the Stellar server says: ${reply.error.message}`);
-    return reply.result;
+    throw new Error(problem);
   }
 
   /** Looks for parts on the ledger. No contract runs and nothing is paid. Returns
    * `null` for those that are not there. */
   async find(contract, ids) {
-    const keys = ids.map((id) => this.core.ask({ op: "part_key", contract, id }).key);
+    const key = (id, temporary) => this.core.ask({ op: "part_key", contract, id, temporary }).key;
+    // A part can be there for good, for a while, or both.
+    const keys = ids.flatMap((id) => [key(id, false), key(id, true)]);
     const entries = new Map();
     let latest = 0;
     // The server allows 200 keys at a time, but a part can have 64 KiB.
@@ -110,12 +131,18 @@ class Reader {
       latest = found.latestLedger;
       for (const entry of found.entries ?? []) entries.set(entry.key, entry);
     }
-    return keys.map((key, i) => {
-      const entry = entries.get(key);
-      const left = (entry?.liveUntilLedgerSeq ?? 0) - latest;
-      if (!entry || left < 0) return null;
-      const { data } = this.core.ask({ op: "read_parts", ids: [ids[i]], xdr: [entry.xdr] });
-      return { data, left };
+    return ids.map((id, i) => {
+      const found = [false, true]
+        .map((temporary, n) => {
+          const entry = entries.get(keys[2 * i + n]);
+          return { entry, temporary, left: (entry?.liveUntilLedgerSeq ?? 0) - latest };
+        })
+        .filter((f) => f.entry && f.left >= 0)
+        .sort((a, b) => b.left - a.left)[0];
+      if (!found) return null;
+      const { entry, left, temporary } = found;
+      const { data } = this.core.ask({ op: "read_parts", ids: [id], xdr: [entry.xdr] });
+      return { data, left, temporary };
     });
   }
 
@@ -123,10 +150,14 @@ class Reader {
     const all = await this.find(contract, ids);
     if (all.includes(null)) {
       throw new Error(
-        "it is not on the live ledger. Check the network, contract and file id. If its rent ran out, it is asleep, and paying rent wakes it",
+        "it is not on the live ledger. Check the network, contract and file id. If its time ran out, it was deleted or is asleep, depending on how it was stored",
       );
     }
-    return { data: join(all.map((p) => p.data)), left: Math.min(...all.map((p) => p.left)) };
+    return {
+      data: join(all.map((p) => p.data)),
+      left: Math.min(...all.map((p) => p.left)),
+      temporary: all.some((p) => p.temporary),
+    };
   }
 
   async ledger(item) {
@@ -146,6 +177,7 @@ class Reader {
       parts: pieces.length + 1,
       stored: sealed.length,
       days: daysOf(left),
+      temporary: root.temporary,
       noise: sealed.slice(0, 4096),
       files: cut(files, data),
     };

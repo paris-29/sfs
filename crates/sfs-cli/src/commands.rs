@@ -165,7 +165,7 @@ async fn decide(
             capsule = Some((key, sealed));
         }
         let ledgers = choose::ledgers(state, wishes.epochs).await?;
-        quotes.push(choose::on_chain(state, size, ledgers).await);
+        quotes.push(choose::on_chain(state, size, ledgers, place.temporary).await);
     }
     let split = (place.data, place.parity);
     let plan = |on| -> Result<(Layout, Wishes)> {
@@ -244,7 +244,7 @@ async fn store(
         .context("this is too large for the ledger, try --on public")?;
     let contract = state.shelf()?;
     let ledgers = choose::ledgers(state, choice.wishes.epochs).await?;
-    let id = transfer::store_capsule(state, contract, capsule, ledgers).await?;
+    let id = transfer::store_capsule(state, contract, capsule, ledgers, place.temporary).await?;
     let object = Object {
         key,
         len: parcel.len,
@@ -337,6 +337,15 @@ pub async fn quote(state: &State, args: Put) -> Result<()> {
         choose::days(ledgers)
     );
     choose::print(&quotes, Some(choice.on));
+    if let (Some((_, capsule)), false) = (&choice.capsule, args.place.temporary) {
+        let short = choose::on_chain(state, capsule.size(), ledgers, true).await;
+        if let Ok(cost) = short.cost {
+            println!(
+                "With --temporary, on chain is {} XLM, but the file is deleted at the end.",
+                choose::round(cost)
+            );
+        }
+    }
     Ok(())
 }
 
@@ -516,8 +525,14 @@ async fn report(state: &State, name: &str, object: &Object, remedy: &str) -> Res
         Home::Ledger { contract, id } => {
             let left = transfer::capsule_left(state, *contract, id).await?;
             let verdict = match left {
-                Some(left) => format!("rent is paid for {} more days", choose::days(left)),
-                None => "ASLEEP, its rent has run out. `sfs renew` wakes it".into(),
+                Some((left, false)) => format!("rent is paid for {} more days", choose::days(left)),
+                Some((left, true)) => {
+                    format!("DELETED in {} days, unless renewed", choose::days(left))
+                }
+                None => {
+                    "ASLEEP, its rent has run out. `sfs renew` wakes it, unless it was temporary"
+                        .into()
+                }
             };
             println!("\n{name}\n  on chain: {verdict}");
             return Ok(());
@@ -666,7 +681,7 @@ pub async fn renew(state: &mut State, within: u32, terms: &Terms) -> Result<()> 
             Home::Ledger { contract, id } => {
                 let soon = choose::ledgers(state, within).await?;
                 let left = transfer::capsule_left(state, contract, &id).await?;
-                if left.is_none_or(|left| left <= soon) {
+                if left.is_none_or(|(left, _)| left <= soon) {
                     let ledgers = choose::ledgers(state, wishes.epochs).await?;
                     transfer::keep_capsule(state, contract, &id, ledgers).await?;
                     kept += 1;
@@ -709,6 +724,10 @@ pub async fn renew(state: &mut State, within: u32, terms: &Terms) -> Result<()> 
 }
 
 pub async fn push(state: &mut State, force: bool, place: &PlaceArgs, terms: &Terms) -> Result<()> {
+    ensure!(
+        !place.temporary,
+        "the index is what finds all other files, so it cannot be temporary"
+    );
     let me = state.chain.address();
     let version = state.chain.head(&me).await?.map_or(0, |h| h.version);
     if version != state.head_version && !force {
@@ -774,7 +793,7 @@ async fn index_at_risk(state: &State, within: u32) -> Result<bool> {
         Home::Ledger { contract, id } => {
             let soon = choose::ledgers(state, within).await?;
             let left = transfer::capsule_left(state, contract, &id).await?;
-            Ok(left.is_none_or(|left| left <= soon))
+            Ok(left.is_none_or(|(left, _)| left <= soon))
         }
     }
 }

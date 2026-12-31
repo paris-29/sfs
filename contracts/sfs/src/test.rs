@@ -662,3 +662,42 @@ fn money_is_conserved() {
         assert_eq!(t.token.balance(&t.sfs.address), owed);
     }
 }
+
+#[test]
+fn a_packed_deal_is_the_same_deal() {
+    let env = Env::default();
+    let mut status = [
+        Status::Pending,
+        Status::Active,
+        Status::Completed,
+        Status::Failed,
+        Status::Cancelled,
+    ]
+    .into_iter()
+    .cycle();
+    // Extremes, and a different value in every field so that none can swap places.
+    for (n, size, amount) in [(1, 128, 5), (u32::MAX - 20, u64::MAX - 127, i128::MAX - 1)] {
+        for _ in 0..5 {
+            let deal = Deal {
+                client: Address::generate(&env),
+                provider: Address::generate(&env),
+                terms: Terms {
+                    root: BytesN::from_array(&env, &[7; 32]),
+                    size,
+                    epochs: n,
+                    price: amount,
+                    collateral: amount + 1,
+                    max_missed: n + 1,
+                    accept_by: n + 2,
+                },
+                status: status.next().unwrap(),
+                start: n + 3,
+                proven: n + 4,
+                proven_through: n + 5,
+                paid: n + 6,
+                missed: n + 7,
+            };
+            assert_eq!(Deal::from(Record::from(deal.clone())), deal);
+        }
+    }
+}

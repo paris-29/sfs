@@ -92,4 +92,7 @@ and derives the key of every file from that signature.
   which account stored something, when, and about how large it is.
 - The website shows the server's price for a transaction. The wallet shows what you sign:
   check it there.
+- Files stored to be deleted are gone when their time ends. Nobody can bring them back,
+  but copies that somebody made of the encrypted data stay.
+- Prices are asked for with noise of the same size, not with your file.
 - Losing the wallet loses the files that you have no link for.

@@ -21,28 +21,46 @@ comes out at **about 4 KB, after compression**: below that the ledger wins, abov
 providers do. Text and code shrink to a half or a third, so that is a web page of 8
 to 12 KB. A photo does not shrink.
 
+## Asleep or deleted
+
+A file on chain comes in two kinds. You choose when you store it.
+
+| | Goes to sleep (normal) | Gets deleted (`--temporary`) |
+|---|---|---|
+| When the time ends | asleep, paying rent wakes it | gone for good |
+| Rent | full | half |
+| Shortest time you pay for on mainnet | 120 days | 1 day |
+| 1 KB for 7 days on mainnet | 0.19 XLM | 0.006 XLM |
+| 1 KB for 120 days on mainnet | 0.19 XLM | 0.10 XLM |
+
+Nothing is stored for longer than 180 days at a time. That is a limit of the network.
+Anybody can add time to a file before it ends, with `sfs renew` or "Add time" on the
+website. SFS never suggests the temporary kind by itself, as it can lose files.
+
 ## What it costs
 
 Mainnet settings of 31 December 2026, in XLM. 1 XLM was about $0.11.
 
 | Stored size | On chain, up to 120 days | On chain, 1 year | 2+2 providers, 120 days | 2+2 providers, 1 year |
 |---|---|---|---|---|
-| 1 KB | 0.19 | 0.57 | 0.67 | 2.0 |
-| 4 KB | 0.70 | 2.1 | 0.67 | 2.0 |
-| 10 KB | 1.7 | 5.3 | 0.67 | 2.0 |
-| 100 KB | 17 | 52 | 0.67 | 2.0 |
-| 1 MB | 175 | 533 | 0.67 | 2.0 |
+| 1 KB | 0.19 | 0.57 | 0.63 | 2.0 |
+| 4 KB | 0.70 | 2.1 | 0.63 | 2.0 |
+| 10 KB | 1.7 | 5.3 | 0.63 | 2.0 |
+| 100 KB | 17 | 52 | 0.63 | 2.0 |
+| 1 MB | 175 | 533 | 0.63 | 2.0 |
 
 Formulas, in stroops (10,000,000 to the XLM):
 
 - On chain: `bytes / 1024 × (1000 × ledgers / 1215 + 437 + 2232)`. The first part is
   rent, the rest is for writing. The network charges for at least 2,073,600 ledgers,
   about 120 days.
-- Providers: `4 × (0.064 XLM to make the deal + 0.0012 XLM × days)`. That is what the
+- Temporary, on chain: the same with 2430 instead of 1215, and at least 17,280 ledgers.
+- Providers: `4 × (0.055 XLM to make the deal + 0.0012 XLM × days)`. That is what the
   proofs and the record of one deal cost the provider. Disk space comes on top and
   hardly matters below a gigabyte. Real prices are whatever providers ask.
 
-The first line was checked against fees that were really charged on a private
+The provider line and the temporary prices are worked out from the size of what is
+stored, not from fees charged on mainnet. The first line was checked against fees that were really charged on a private
 network, for 400 to 65,000 bytes.
 
 ## What the price does not show
@@ -73,8 +91,9 @@ files are contract data.
 
 ## How "on chain" works
 
-`contracts/shelf` is a contract with three functions: `put`, `keep` and `get`. It has
-no owner, takes no money and asks for no signature.
+`contracts/shelf` is a contract with `put`, `put_temp`, `keep` and `get`. It has no
+owner, takes no money and asks for no signature. `put_listed` also saves the owner's
+list of files in the deal contract, so that the website needs one approval, not two.
 
 - A file is compressed, encrypted with a new key, and cut into parts of at most
   65,408 bytes, as many as fit into one ledger entry.
@@ -120,5 +139,6 @@ without the key, so in a later version somebody else could be paid to do it.
   than the 0.0012 XLM that proofs and records cost it on mainnet.
 - A contract has to be kept alive as well: roughly 10 XLM a year for the shelf and,
   by the project's own estimate, 0.2 XLM a day for the deals. With few users that is
-  the largest cost there is.
+  the largest cost there is. `scripts/deploy.sh` pays for about half a year in advance.
+  Until five days before that ends, users pay for their own files only.
 - Neither contract has been audited.

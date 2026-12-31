@@ -19,17 +19,22 @@ const LIMITS: Limits = Limits {
     len: 1 << 20,
 };
 
-/// The ledger entry in which the shelf contract keeps a part.
-pub fn part_key(contract: &[u8; 32], id: &[u8; 32]) -> Result<LedgerKey> {
+/// The ledger entry in which the shelf contract keeps a part. Temporary parts are
+/// apart from the others.
+pub fn part_key(contract: &[u8; 32], id: &[u8; 32], temporary: bool) -> Result<LedgerKey> {
     Ok(LedgerKey::ContractData(LedgerKeyContractData {
         contract: ScAddress::Contract(ContractId(Hash(*contract))),
         key: val::bytes(id.to_vec())?,
-        durability: ContractDataDurability::Persistent,
+        durability: if temporary {
+            ContractDataDurability::Temporary
+        } else {
+            ContractDataDurability::Persistent
+        },
     }))
 }
 
-pub fn part_key_xdr(contract: &[u8; 32], id: &[u8; 32]) -> Result<String> {
-    Ok(part_key(contract, id)?.to_xdr_base64(LIMITS)?)
+pub fn part_key_xdr(contract: &[u8; 32], id: &[u8; 32], temporary: bool) -> Result<String> {
+    Ok(part_key(contract, id, temporary)?.to_xdr_base64(LIMITS)?)
 }
 
 /// Takes a part out of its ledger entry. The RPC server is not trusted: the part
@@ -127,15 +132,14 @@ pub struct Simulated {
 
 /// Fills in resources and fee. Returns the most that the transaction can cost.
 ///
-/// `signed_by_source` adds the permission of the account that sends the
-/// transaction, for this very call and nothing else. The server also suggests
-/// permissions, but it does not get to decide what somebody signs.
+/// Also adds the permission of the account that sends the transaction, where the call
+/// needs one, for this very call and nothing else. The server suggests permissions
+/// too, but it does not get to decide what somebody signs.
 pub fn prepare_xdr(
     envelope: &str,
     simulated: &Simulated,
     inclusion_fee: u32,
     expires: u64,
-    signed_by_source: bool,
 ) -> Result<(String, u32)> {
     let TransactionEnvelope::Tx(TransactionV1Envelope { mut tx, .. }) =
         TransactionEnvelope::from_xdr_base64(envelope, LIMITS)?
@@ -150,21 +154,49 @@ pub fn prepare_xdr(
     });
     let mut operations = tx.operations.to_vec();
     if let Some(OperationBody::InvokeHostFunction(op)) = operations.first_mut().map(|o| &mut o.body)
-        && let HostFunction::InvokeContract(args) = &op.host_function
-        && signed_by_source
+        && let HostFunction::InvokeContract(call) = &op.host_function
+        && let Some(root_invocation) = permission(call)?
     {
         op.auth = vec![SorobanAuthorizationEntry {
             credentials: SorobanCredentials::SourceAccount,
-            root_invocation: SorobanAuthorizedInvocation {
-                function: SorobanAuthorizedFunction::ContractFn(args.clone()),
-                sub_invocations: VecM::default(),
-            },
+            root_invocation,
         }]
         .try_into()?;
     }
     tx.operations = operations.try_into()?;
     let fee = tx.fee;
     Ok((envelope_xdr(tx)?, fee))
+}
+
+/// What the owner has to allow for a call, if anything.
+fn permission(call: &InvokeContractArgs) -> Result<Option<SorobanAuthorizedInvocation>> {
+    let invocation = |call, inner: Vec<_>| -> Result<_> {
+        Ok(SorobanAuthorizedInvocation {
+            function: SorobanAuthorizedFunction::ContractFn(call),
+            sub_invocations: inner.try_into()?,
+        })
+    };
+    match call.function_name.0.as_slice() {
+        b"set_head" => invocation(call.clone(), vec![]).map(Some),
+        b"put_listed" => {
+            let [_, _, _, owner, ScVal::Address(book), version, index] = call.args.as_slice()
+            else {
+                return Err(Error::Decode("not a call to store a file".into()));
+            };
+            let list = InvokeContractArgs {
+                contract_address: book.clone(),
+                function_name: ScSymbol("set_head".try_into()?),
+                args: vec![owner.clone(), version.clone(), index.clone()].try_into()?,
+            };
+            // The contract asks for this one without arguments.
+            let outer = InvokeContractArgs {
+                args: VecM::default(),
+                ..call.clone()
+            };
+            invocation(outer, vec![invocation(list, vec![])?]).map(Some)
+        }
+        _ => Ok(None),
+    }
 }
 
 /// State can move between simulation and inclusion. Some unused budget is cheap
@@ -241,15 +273,31 @@ mod tests {
         let who: Address = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7"
             .parse()
             .unwrap();
-        let plain = call_xdr(&who, [1; 32], "set_head", vec![5u64.into()], 7).unwrap();
+        let book: Address = contract_text(&[2; 32]).parse().unwrap();
+        let listed: Vec<ScVal> = vec![
+            val::bytes(vec![1; 500]).unwrap(),
+            1u32.into(),
+            ScVal::Bool(true),
+            (&who).into(),
+            (&book).into(),
+            4u32.into(),
+            val::bytes(vec![2; 5]).unwrap(),
+        ];
         let sim = Simulated {
             data: SorobanTransactionData::default()
                 .to_xdr_base64(LIMITS)
                 .unwrap(),
             min_fee: 1000,
         };
-        for signed in [false, true] {
-            let (xdr, fee) = prepare_xdr(&plain, &sim, 100, 99, signed).unwrap();
+        // Function, arguments, permissions, permissions within those.
+        let calls = [
+            ("put", vec![], 0, 0),
+            ("set_head", vec![5u64.into()], 1, 0),
+            ("put_listed", listed, 1, 1),
+        ];
+        for (name, args, outer, inner) in calls {
+            let plain = call_xdr(&who, [1; 32], name, args, 7).unwrap();
+            let (xdr, fee) = prepare_xdr(&plain, &sim, 100, 99).unwrap();
             assert_eq!(fee, 1200);
             let TransactionEnvelope::Tx(e) =
                 TransactionEnvelope::from_xdr_base64(xdr, LIMITS).unwrap()
@@ -260,22 +308,23 @@ mod tests {
             let OperationBody::InvokeHostFunction(op) = &e.tx.operations[0].body else {
                 panic!("wrong kind")
             };
-            assert_eq!(op.auth.len(), usize::from(signed));
-            if signed {
-                assert!(op.auth[0].root_invocation.sub_invocations.is_empty());
+            assert_eq!(op.auth.len(), outer);
+            if let Some(auth) = op.auth.first() {
+                assert_eq!(auth.root_invocation.sub_invocations.len(), inner);
             }
         }
+        let plain = call_xdr(&who, [1; 32], "put", vec![], 7).unwrap();
         let too_much = Simulated {
             min_fee: u64::MAX,
             ..sim
         };
-        assert!(prepare_xdr(&plain, &too_much, 100, 99, false).is_err());
+        assert!(prepare_xdr(&plain, &too_much, 100, 99).is_err());
         assert!(account_key_xdr(&contract_text(&[1; 32]).parse().unwrap()).is_err());
     }
 
     #[test]
     fn views_can_be_built_offline() {
         assert!(view_xdr([1; 32], "deal", vec![5u64.into()]).is_ok());
-        assert!(part_key_xdr(&[1; 32], &[2; 32]).is_ok());
+        assert!(part_key_xdr(&[1; 32], &[2; 32], false).is_ok());
     }
 }

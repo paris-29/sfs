@@ -99,8 +99,10 @@ pub struct Deal {
     pub missed: u32,
 }
 
-// A deal as it is stored. Named fields would put every name into every entry,
-// and rent is paid by the byte, so this has none.
+// A deal as it is stored. Rent is paid by the byte, and the ledger spends eight on
+// every small number. So the small ones share larger ones: four counters fit into
+// one `u128`, and the status into the low bits of the size, which is a multiple of
+// 128 and never uses them.
 #[contracttype]
 #[derive(Clone)]
 pub struct Record(
@@ -108,18 +110,26 @@ pub struct Record(
     pub Address,
     pub BytesN<32>,
     pub u64,
-    pub u32,
     pub i128,
     pub i128,
-    pub u32,
-    pub u32,
-    pub Status,
-    pub u32,
-    pub u32,
-    pub u32,
-    pub u32,
-    pub u32,
+    pub u128,
+    pub u128,
 );
+
+const STATUS: u64 = 127;
+
+fn join(n: [u32; 4]) -> u128 {
+    (n[0] as u128) << 96 | (n[1] as u128) << 64 | (n[2] as u128) << 32 | n[3] as u128
+}
+
+fn split(n: u128) -> [u32; 4] {
+    [
+        (n >> 96) as u32,
+        (n >> 64) as u32,
+        (n >> 32) as u32,
+        n as u32,
+    ]
+}
 
 impl From<Deal> for Record {
     fn from(d: Deal) -> Self {
@@ -128,42 +138,43 @@ impl From<Deal> for Record {
             d.client,
             d.provider,
             t.root,
-            t.size,
-            t.epochs,
+            t.size | d.status as u64,
             t.price,
             t.collateral,
-            t.max_missed,
-            t.accept_by,
-            d.status,
-            d.start,
-            d.proven,
-            d.proven_through,
-            d.paid,
-            d.missed,
+            join([t.epochs, t.max_missed, t.accept_by, d.start]),
+            join([d.proven, d.proven_through, d.paid, d.missed]),
         )
     }
 }
 
 impl From<Record> for Deal {
     fn from(r: Record) -> Self {
+        let [epochs, max_missed, accept_by, start] = split(r.6);
+        let [proven, proven_through, paid, missed] = split(r.7);
         Deal {
             client: r.0,
             provider: r.1,
             terms: Terms {
                 root: r.2,
-                size: r.3,
-                epochs: r.4,
-                price: r.5,
-                collateral: r.6,
-                max_missed: r.7,
-                accept_by: r.8,
+                size: r.3 & !STATUS,
+                epochs,
+                price: r.4,
+                collateral: r.5,
+                max_missed,
+                accept_by,
             },
-            status: r.9,
-            start: r.10,
-            proven: r.11,
-            proven_through: r.12,
-            paid: r.13,
-            missed: r.14,
+            status: match r.3 & STATUS {
+                0 => Status::Pending,
+                1 => Status::Active,
+                2 => Status::Completed,
+                3 => Status::Failed,
+                _ => Status::Cancelled,
+            },
+            start,
+            proven,
+            proven_through,
+            paid,
+            missed,
         }
     }
 }
@@ -193,12 +204,12 @@ pub struct Head {
     pub data: Bytes,
 }
 
+// Deals are not in here. They are filed under their bare id, which is shorter.
 #[contracttype]
 #[derive(Clone)]
 pub enum Key {
     Config,
     Beacon,
-    Deal(u64),
     ProviderCount,
     ProviderAt(u32),
     Provider(Address),

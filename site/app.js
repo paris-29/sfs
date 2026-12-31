@@ -53,26 +53,40 @@
 
   // --- saying what is going on -------------------------------------------
 
-  const say = (message) => {
+  let settle = () => {};
+  /** `wallet` is true while the answer has to come from there. */
+  const say = (message, wallet = false) => {
+    settle();
+    settle = message && busy ? Motion.busy($("status")) : () => {};
+    const fresh = $("status").hidden;
     $("status").hidden = !message;
-    $("status").textContent = message ?? "";
+    $("status-text").textContent = message ?? "";
+    $("stop").hidden = !wallet;
+    if (message && fresh) Motion.appear($("status"));
   };
+  $("stop").onclick = () => Freighter.cancel();
+  $("trouble").onclick = (event) => {
+    if (event.target.classList.contains("close")) complain(null);
+  };
+  const BUTTONS = ["wallet", "upload", "go", "save-list", "store", "longer"];
   const complain = (e) => {
     $("trouble").hidden = !e;
     if (!e) return;
+    Motion.appear($("trouble"));
+    const close = el("button", { type: "button", class: "close", "aria-label": "Close" }, "×");
     if (e.missing) {
       const link = el("a", { href: "https://www.freighter.app/", target: "_blank", rel: "noopener noreferrer" }, "Get Freighter");
-      $("trouble").replaceChildren("You need the Freighter wallet, an extension for browsers on a computer. ", link, ", then reload this page.");
+      $("trouble").replaceChildren("You need the Freighter wallet, an extension for browsers on a computer. ", link, ", then reload this page.", close);
       return;
     }
-    const text = e.message.replace(/\.$/, "");
-    $("trouble").replaceChildren(`${text[0].toUpperCase()}${text.slice(1)}.`);
+    const text = (e.message || "something went wrong").replace(/\.$/, "");
+    $("trouble").replaceChildren(`${text[0].toUpperCase()}${text.slice(1)}.`, close);
     if (e.poor && locker?.network.friendbot) {
       const button = el("button", { type: "button", class: "quiet" }, "Get free test XLM");
       button.onclick = () =>
         during("Asking for free test XLM…", async () => {
           await locker.fund();
-          say("Your wallet has test XLM now. Upload your files again.");
+          say("Your wallet has test XLM now.");
         });
       $("trouble").append(button);
     }
@@ -83,17 +97,23 @@
     busy = true;
     complain(null);
     say(message);
-    for (const id of ["wallet", "upload", "go", "save-list"]) $(id).disabled = true;
+    for (const id of BUTTONS) $(id).disabled = true;
     try {
       await work();
-      if ($("status").textContent === message) say(null);
+      if ($("status-text").textContent === message) say(null);
     } catch (e) {
       say(null);
       complain(e);
     }
     busy = false;
-    for (const id of ["wallet", "upload", "go", "save-list"]) $(id).disabled = false;
+    settle();
+    for (const id of BUTTONS) $(id).disabled = false;
   };
+  // Closing the page now would leave it open whether the file has arrived.
+  addEventListener("beforeunload", (event) => busy && locker && event.preventDefault());
+  // Whatever nobody thought of. Better than a page that silently does nothing.
+  addEventListener("unhandledrejection", ({ reason }) => complain(reason instanceof Error ? reason : new Error(String(reason))));
+
   const copy = async (button, text) => {
     const before = button.textContent;
     try {
@@ -111,16 +131,19 @@
   const door = (...inside) => el("li", {}, ...inside);
   const wall = (files) => {
     const doors = files.map((file) => {
-      const names = file.names ?? ["Asleep"];
+      const names = file.names ?? [file.entry.temporary ? "Deleted" : "Asleep"];
       const main = names.find((n) => /(^|\/)index\.html?$/.test(n)) ?? names[0];
       const title = main.includes("/") ? main.split("/")[0] : main;
-      const rest = file.asleep
-        ? "its rent ran out"
-        : `${names.length > 1 ? `${names.length} files, ` : ""}${file.days} days left`;
+      const time = file.days === 1 ? "1 day" : `${file.days} days`;
+      const rest = file.over
+        ? `its time ran out${file.entry.temporary ? "" : ". Wake it up"}`
+        : `${names.length > 1 ? `${names.length} files, ` : ""}${file.temporary ? "deleted in " : ""}${time}${file.temporary ? "" : " left"}`;
       const button = el("button", { type: "button" }, el("b", { title }, title), el("small", {}, rest));
-      button.disabled = Boolean(file.asleep);
+      button.disabled = Boolean(file.over && file.entry.temporary);
       button.onclick = () =>
-        during("Opening…", () => open([locker.item(file.entry)], locker.reader, locker.link(file.entry)));
+        file.over
+          ? askLonger(file.entry, "Wake this file up")
+          : during("Opening…", () => open([locker.item(file.entry)], locker.reader, file.entry));
       return door(button);
     });
     const empty = Math.max(files.length ? 3 : 16, Math.ceil((files.length + 1) / 4) * 4) - files.length;
@@ -131,7 +154,7 @@
     $("lockers").replaceChildren(...doors);
   };
 
-  const showMine = async () => {
+  const showMine = async (fresh) => {
     $("mine").hidden = !locker;
     $("start").classList.toggle("in", Boolean(locker));
     if (locker) {
@@ -141,6 +164,7 @@
     if (!locker) return wall([]);
     const files = await locker.files();
     wall(files);
+    if (fresh) Motion.filled($("lockers").firstElementChild);
     $("mine-note").textContent = locker.foreign
       ? "This wallet already keeps a list made with the sfs command, so files uploaded here are only remembered in this browser. Keep their links."
       : !files.length
@@ -157,9 +181,10 @@
   const login = async () => {
     const network = NETWORKS[$("network").value];
     if (!network?.shelf) throw new Error("uploads only work on Testnet for now. Choose it under Network");
-    say("Approve the login in your wallet…");
+    say("Approve the login in your wallet. It is free.", true);
     locker = await Locker.open(await core, { ...network, rpc: $("rpc").value.trim() });
     await showMine();
+    Motion.wall($("lockers").children);
     say(null);
   };
   $("wallet").onclick = () => {
@@ -180,6 +205,7 @@
         : step === "sign"
           ? `${what}: approve it in your wallet. It costs at most ${fee.toFixed(4)} XLM.`
           : `${what}: waiting for the network…`,
+      step === "sign",
     );
   const saveList = () => locker.save(steps("Saving the list to your wallet"));
   $("save-list").onclick = () =>
@@ -191,31 +217,134 @@
 
   // --- uploading ---------------------------------------------------------
 
+  let chosenFiles = null; // read, and waiting for a decision
+
+  const pills = (id, days, chosen) =>
+    $(id).append(
+      ...days.map((n) => {
+        const input = el("input", { type: "radio", name: id, value: n });
+        input.checked = n === chosen;
+        return el("label", { class: "pill" }, input, el("span", {}, n === 1 ? "1 day" : `${n} days`));
+      }),
+    );
+  pills("days", [1, 7, 30, 90, LONGEST], 30);
+  pills("keep-days", [30, 90, LONGEST], 90);
+  const picked = (name) => document.querySelector(`input[name="${name}"]:checked`).value;
+  const network = () => ({ ...NETWORKS[$("network").value], rpc: $("rpc").value.trim() });
+
+  const cancelPlan = () => {
+    chosenFiles = null;
+    $("plan").hidden = true;
+    $("drop").hidden = false;
+  };
+  $("plan-cancel").onclick = cancelPlan;
+
+  let asked = 0;
+  /** Shows what the choices cost. The price comes from the network, not from here. */
+  const showPrices = async () => {
+    const turn = ++asked;
+    const files = chosenFiles;
+    const days = Number(picked("days"));
+    for (const id of ["price-sleep", "price-delete"]) $(id).textContent = "…";
+    try {
+      const { rpc, ...where } = network();
+      const [sleep, gone] = await Promise.all(
+        [false, true].map(async (temporary) => priceOf(await core, where, rpc, files, { days, temporary })),
+      );
+      if (turn !== asked) return;
+      $("price-sleep").textContent = `${sleep.cost.toFixed(4)} XLM`;
+      $("price-delete").textContent = `${gone.cost.toFixed(4)} XLM`;
+    } catch (e) {
+      if (turn !== asked) return;
+      for (const id of ["price-sleep", "price-delete"]) $(id).textContent = "no price";
+      complain(e);
+    }
+  };
+  $("days").onchange = showPrices;
+
+  const showElsewhere = async () => {
+    $("elsewhere").textContent = "";
+    const { rpc, ...where } = network();
+    const open = await openLockers(await core, where, rpc).catch(() => null);
+    if (open === null) return;
+    $("elsewhere").textContent = open
+      ? `Bigger files are cheaper in lockers. ${open} public ones are open, for now only with the sfs command.`
+      : "Bigger files would be cheaper in public lockers, but nobody has opened one on this network yet.";
+  };
+
+  /** Reads files and asks how they should be kept. */
   const upload = (list) =>
     during("Reading the files…", async () => {
       $("done").hidden = true;
+      if (!NETWORKS[$("network").value]?.shelf) {
+        throw new Error("uploads only work on Testnet for now. Choose it under Network");
+      }
       if (!list.length) throw new Error("there is nothing in there");
       if (list.reduce((n, { file }) => n + file.size, 0) > 4e6) {
         throw new Error("that is too much. At most 64 KB fit after compression. Use the sfs command for bigger files");
       }
-      const files = [];
-      for (const { path, file } of list) {
-        files.push({ path, bytes: new Uint8Array(await file.arrayBuffer()) });
-      }
-      if (!locker) await login();
-      const entry = await locker.store(files, steps("Storing"));
-      const link = address(locker.link(entry));
-      $("done-title").textContent =
-        files.length === 1 ? `${files[0].path} is stored for ${DAYS} days` : `${files.length} files are stored for ${DAYS} days`;
-      $("done-link").value = link;
-      $("done").hidden = false;
-      // The file is safe. If the wallet is not willing now, there is a button.
-      let trouble = null;
-      if (!locker.foreign) await saveList().catch((e) => (trouble = e));
-      say(null);
-      await showMine();
-      if (trouble) complain(new Error(`your file is stored, but the list was not saved to your wallet: ${trouble.message}`));
+      const files = await Promise.all(
+        list.map(async ({ path, file }) => ({ path, bytes: new Uint8Array(await file.arrayBuffer()) })),
+      ).catch(() => {
+        throw new Error("your browser could not read that. Was the file moved or deleted?");
+      });
+      const { size: locked } = checkFiles(await core, files);
+      chosenFiles = files;
+      const what = files.length === 1 ? files[0].path : `${files.length} files`;
+      $("plan-title").textContent = `${what}, ${size(locked)} once locked`;
+      $("drop").hidden = true;
+      $("plan").hidden = false;
+      Motion.appear($("plan"));
+      showPrices();
+      showElsewhere();
     });
+
+  $("plan").onsubmit = (event) => {
+    event.preventDefault();
+    during("Getting ready…", async () => {
+      const files = chosenFiles;
+      const choice = { days: Number(picked("days")), temporary: picked("end") === "delete" };
+      if (!locker) await login();
+      const { entry, hash } = await locker.store(files, choice, steps("Storing"));
+      try {
+        localStorage.setItem(`sfs:tx:${entry.id}`, hash);
+      } catch {
+        // Then the link to it is only here until the page is closed.
+      }
+      const time = choice.days === 1 ? "1 day" : `${choice.days} days`;
+      $("done-title").textContent =
+        files.length === 1 ? `${files[0].path} is stored for ${time}` : `${files.length} files are stored for ${time}`;
+      $("done-link").value = address(locker.link(entry));
+      const { explorer } = locker.network;
+      $("done-expert").hidden = !explorer;
+      if (explorer) $("done-expert").href = `${explorer}/tx/${hash}`;
+      cancelPlan();
+      $("done").hidden = false;
+      Motion.appear($("done"));
+      say("Stored. Updating your files…");
+      await showMine(true);
+      say(null);
+    });
+  };
+
+  /** Asks for how long, and pays for it. */
+  const askLonger = (entry, title) => {
+    const dialog = $("keep");
+    $("keep-title").textContent = title;
+    dialog.returnValue = "";
+    dialog.onclose = () => {
+      if (dialog.returnValue !== "pay") return;
+      during("Adding time…", async () => {
+        await locker.keep(entry, Number(picked("keep-days")), steps("Adding time"));
+        await showMine();
+        if (opened) await open([locker.item(entry)], locker.reader, entry);
+        say(null);
+      });
+    };
+    dialog.showModal();
+    Motion.appear(dialog);
+  };
+
   $("done-copy").onclick = () => copy($("done-copy"), $("done-link").value);
   $("done-link").onfocus = () => $("done-link").select();
   $("upload").onclick = () => $("picker").click();
@@ -253,7 +382,11 @@
     if ($("start").hidden) return;
     const entries = [...event.dataTransfer.items].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
     if (!entries.length) return;
-    upload((await Promise.all(entries.map((e) => unfold(e)))).flat());
+    try {
+      upload((await Promise.all(entries.map((e) => unfold(e)))).flat());
+    } catch {
+      complain(new Error("your browser could not read that folder"));
+    }
   });
 
   // --- opening -----------------------------------------------------------
@@ -267,6 +400,7 @@
   };
   $("network").onchange = () => {
     showNetwork();
+    cancelPlan();
     if (locker) $("wallet").onclick();
   };
 
@@ -306,12 +440,13 @@
 
   // --- showing -----------------------------------------------------------
 
-  /** `link` is there if the visitor stored this. */
-  async function open(items, reader, link) {
+  /** `entry` is there if the visitor stored this. */
+  async function open(items, reader, entry) {
     const results = [];
     for (const item of items) results.push(await reader.open(item));
     opened = {
-      link,
+      entry,
+      link: entry && locker.link(entry),
       files: results.flatMap((r) => r.files.map((f) => ({ ...f, from: r }))),
     };
     opened.files.sort((a, b) => (a.path < b.path ? -1 : 1));
@@ -322,10 +457,28 @@
     $("online").checked = false;
     $("start").hidden = true;
     $("view").hidden = false;
-    $("copy").hidden = !link;
+    $("copy").hidden = $("longer").hidden = !entry;
+    showExpert(items[0]);
+    Motion.appear($("view"));
     scrollTo(0, 0);
     tab = "show";
     show((pages[0] ?? opened.files[0]).path);
+  }
+
+  /** Links to the transaction that stored this, if it was sent from here, or else to
+   * the contract that it is in. */
+  function showExpert({ contract, id }) {
+    const { explorer } = NETWORKS[$("network").value] ?? {};
+    $("expert").hidden = !explorer;
+    if (!explorer) return;
+    let hash = null;
+    try {
+      hash = localStorage.getItem(`sfs:tx:${id}`);
+    } catch {
+      // Then it is the contract.
+    }
+    $("expert").href = hash ? `${explorer}/tx/${hash}` : `${explorer}/contract/${contract}`;
+    $("expert").title = hash ? "The transaction that stored this" : "The contract that this is in";
   }
 
   const file = () => opened.files.find((f) => f.path === current);
@@ -382,7 +535,8 @@
       add("Contract", short(from.contract));
       add("File id", short(from.id));
       add("Takes up", `${size(from.stored)} in ${from.parts} ledger ${from.parts === 1 ? "entry" : "entries"}`);
-      add("Rent is paid for", from.days > 0 ? `${from.days} more days` : "less than a day");
+      const time = from.days > 1 ? `${from.days} days` : from.days ? "1 day" : "less than a day";
+      add(from.temporary ? "Gets deleted in" : "Goes to sleep in", time);
     } else {
       add("Kept", `with ${from.pieces} storage providers`);
       add("Contract", short(from.contract));
@@ -436,6 +590,7 @@
   };
   $("home").onclick = restart;
   $("back").onclick = restart;
+  $("longer").onclick = () => askLonger(opened.entry, "Add time");
   $("copy").onclick = () => copy($("copy"), address(opened.link));
 
   // --- starting ----------------------------------------------------------
@@ -443,6 +598,8 @@
   setTheme(chosen() ?? (system.matches ? "dark" : "light"));
   showNetwork();
   wall([]);
+  Motion.wall($("lockers").children);
+  core.catch(() => complain(new Error("this browser is too old for SFS. Try a current Chrome, Edge, Firefox or Safari")));
   if (location.hash.startsWith("#sfs")) {
     $("link").value = location.hash.slice(1);
     // Links hold a key. It should not stay in the address bar or the history.

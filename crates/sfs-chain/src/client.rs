@@ -75,6 +75,8 @@ pub struct Part {
     pub data: Vec<u8>,
     /// Ledgers for which the rent is paid.
     pub left: u32,
+    /// Deleted when the rent ends, instead of put to sleep.
+    pub temporary: bool,
 }
 
 enum Outcome {
@@ -236,15 +238,22 @@ impl Client {
         shelf: [u8; 32],
         part: Vec<u8>,
         ledgers: u32,
+        temporary: bool,
     ) -> Result<[u8; 32]> {
-        self.invoke_on(shelf, "put", vec![val::bytes(part)?, ledgers.into()])
-            .await
+        let args = vec![val::bytes(part)?, ledgers.into()];
+        self.invoke_on(shelf, put_function(temporary), args).await
     }
 
     /// Network fee of storing `part`, in stroops, most of which is rent.
-    pub async fn shelf_quote(&self, shelf: [u8; 32], part: Vec<u8>, ledgers: u32) -> Result<i128> {
-        self.quote(shelf, "put", vec![val::bytes(part)?, ledgers.into()])
-            .await
+    pub async fn shelf_quote(
+        &self,
+        shelf: [u8; 32],
+        part: Vec<u8>,
+        ledgers: u32,
+        temporary: bool,
+    ) -> Result<i128> {
+        let args = vec![val::bytes(part)?, ledgers.into()];
+        self.quote(shelf, put_function(temporary), args).await
     }
 
     /// Pays rent for parts, waking up those that were archived.
@@ -261,15 +270,22 @@ impl Client {
     /// `None` if it is not there, or archived so long ago that the server no
     /// longer shows it.
     pub async fn shelf_read(&self, shelf: [u8; 32], id: &[u8; 32]) -> Result<Option<Part>> {
-        let key = ledger::part_key(&shelf, id)?;
-        let found = self.rpc.get_full_ledger_entries(&[key]).await?;
+        let temporary = ledger::part_key(&shelf, id, true)?;
+        let keys = [ledger::part_key(&shelf, id, false)?, temporary.clone()];
+        let found = self.rpc.get_full_ledger_entries(&keys).await?;
         let now = u32::try_from(found.latest_ledger).unwrap_or(0);
-        let Some(entry) = found.entries.into_iter().next() else {
+        // It can be there both ways. The one that stays longer counts.
+        let entry = found
+            .entries
+            .into_iter()
+            .max_by_key(|e| e.live_until_ledger_seq);
+        let Some(entry) = entry else {
             return Ok(None);
         };
         Ok(Some(Part {
             data: ledger::read_part(entry.val, id)?,
             left: entry.live_until_ledger_seq.unwrap_or(0).saturating_sub(now),
+            temporary: entry.key == temporary,
         }))
     }
 
@@ -449,6 +465,10 @@ impl Client {
             signatures: vec![signature].try_into()?,
         }))
     }
+}
+
+fn put_function(temporary: bool) -> &'static str {
+    if temporary { "put_temp" } else { "put" }
 }
 
 /// Transactions that write the same entry in the same ledger fail, all but one.

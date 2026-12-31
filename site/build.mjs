@@ -41,9 +41,10 @@ const contracts = (deals, shelf) =>
   `deals: ${JSON.stringify(deals)},\n    shelf: ${JSON.stringify(shelf)},`;
 const testnet = JSON.parse(read("../deployments/testnet.json"));
 const { SFS_RPC, SFS_CONTRACT, SFS_SHELF } = process.env;
+const older = JSON.stringify(testnet.older ?? []);
 const local = SFS_SHELF && SFS_RPC?.startsWith("http://127.0.0.1:");
 const reader = read("reader.js")
-  .replace("/*TESTNET*/", () => contracts(testnet.contract, testnet.shelf))
+  .replace("/*TESTNET*/", () => `${contracts(testnet.contract, testnet.shelf)}\n    older: ${older},`)
   .replace("/*LOCAL*/", () => (local ? contracts(SFS_CONTRACT, SFS_SHELF) : ""));
 const page = read("page.html")
   .replace("<!--POLICY-->", () =>
@@ -51,6 +52,8 @@ const page = read("page.html")
   )
   .replace("/*STYLE*/", () => read("style.css").trim())
   .replace("/*READER*/", () => reader.trim())
+  .replace("/*GSAP*/", () => read("vendor/gsap.min.js").trim())
+  .replace("/*MOTION*/", () => read("motion.js").trim())
   .replace("/*WALLET*/", () => read("wallet.js").trim())
   .replace("/*FRAME*/", () => read("frame.js").trim())
   .replace("/*APP*/", () => app.trim());

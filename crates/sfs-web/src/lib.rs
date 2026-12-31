@@ -39,6 +39,8 @@ enum Request {
     PartKey {
         contract: String,
         id: String,
+        #[serde(default)]
+        temporary: bool,
     },
     /// Takes parts out of their ledger entries and joins them.
     ReadParts {
@@ -118,12 +120,29 @@ enum Request {
     ReadHead {
         xdr: String,
     },
-    /// Transaction that stores a part, given as binary data.
+    /// Transaction that stores a part, given as binary data. With `list`, the sealed
+    /// list of files comes after the part and is saved in the same step.
     PutTx {
         contract: String,
         who: String,
         seq: String,
         ledgers: u32,
+        temporary: bool,
+        list: Option<Listed>,
+    },
+    /// Transaction that pays for more time.
+    KeepTx {
+        contract: String,
+        who: String,
+        seq: String,
+        ledgers: u32,
+        ids: Vec<String>,
+    },
+    ProvidersCall {
+        contract: String,
+    },
+    CountProviders {
+        xdr: String,
     },
     /// Transaction that saves the sealed list, given as binary data.
     ListTx {
@@ -138,8 +157,15 @@ enum Request {
         resources: String,
         min_fee: String,
         expires: u64,
-        signed_by_source: bool,
     },
+}
+
+#[derive(Deserialize)]
+struct Listed {
+    /// The contract that keeps the list.
+    contract: String,
+    version: u32,
+    len: usize,
 }
 
 #[derive(Deserialize)]
@@ -261,9 +287,14 @@ fn handle(request: Request, data: &[u8]) -> Result<(Value, Vec<u8>)> {
             };
             only(json!({ "items": [item(&checked)?] }))
         }
-        Request::PartKey { contract, id } => {
+        Request::PartKey {
+            contract,
+            id,
+            temporary,
+        } => {
             let contract = contract_id(&contract).map_err(text)?;
-            let key = ledger::part_key_xdr(&contract, &hash(&id, "file id")?).map_err(text)?;
+            let key =
+                ledger::part_key_xdr(&contract, &hash(&id, "file id")?, temporary).map_err(text)?;
             only(json!({ "key": key }))
         }
         Request::ReadParts { ids, xdr } => {
@@ -433,9 +464,57 @@ fn handle(request: Request, data: &[u8]) -> Result<(Value, Vec<u8>)> {
             who,
             seq,
             ledgers,
+            temporary,
+            list,
         } => {
-            let args = vec![val::bytes(data.to_vec()).map_err(text)?, ledgers.into()];
-            wallet_call(&contract, &who, &seq, "put", args)
+            let bytes = |data: &[u8]| val::bytes(data.to_vec()).map_err(text);
+            let Some(list) = list else {
+                let args = vec![bytes(data)?, ledgers.into()];
+                let function = if temporary { "put_temp" } else { "put" };
+                return wallet_call(&contract, &who, &seq, function, args);
+            };
+            let cut = data
+                .len()
+                .checked_sub(list.len)
+                .ok_or("the list is missing")?;
+            let (part, sealed) = data.split_at(cut);
+            let owner: Address = who.parse().map_err(text)?;
+            let book: Address = list.contract.parse().map_err(text)?;
+            let args = vec![
+                bytes(part)?,
+                ledgers.into(),
+                ScVal::Bool(temporary),
+                (&owner).into(),
+                (&book).into(),
+                list.version.into(),
+                bytes(sealed)?,
+            ];
+            wallet_call(&contract, &who, &seq, "put_listed", args)
+        }
+        Request::KeepTx {
+            contract,
+            who,
+            seq,
+            ledgers,
+            ids,
+        } => {
+            let ids = ids
+                .iter()
+                .map(|id| val::bytes(hash(id, "file id")?.to_vec()).map_err(text))
+                .collect::<Result<_>>()?;
+            let args = vec![val::vec(ids).map_err(text)?, ledgers.into()];
+            wallet_call(&contract, &who, &seq, "keep", args)
+        }
+        Request::ProvidersCall { contract } => {
+            let contract = contract_id(&contract).map_err(text)?;
+            let args = vec![0u32.into(), 50u32.into()];
+            let tx = ledger::view_xdr(contract, "providers", args).map_err(text)?;
+            only(json!({ "tx": tx }))
+        }
+        Request::CountProviders { xdr } => {
+            let all: Vec<sfs_chain::ProviderInfo> = ledger::read_result(&xdr).map_err(text)?;
+            let open = all.iter().filter(|p| p.provider.capacity > 0).count();
+            only(json!({ "open": open }))
         }
         Request::ListTx {
             contract,
@@ -453,15 +532,13 @@ fn handle(request: Request, data: &[u8]) -> Result<(Value, Vec<u8>)> {
             resources,
             min_fee,
             expires,
-            signed_by_source,
         } => {
             let simulated = ledger::Simulated {
                 data: resources,
                 min_fee: min_fee.parse().map_err(text)?,
             };
             let (tx, fee) =
-                ledger::prepare_xdr(&tx, &simulated, INCLUSION_FEE, expires, signed_by_source)
-                    .map_err(text)?;
+                ledger::prepare_xdr(&tx, &simulated, INCLUSION_FEE, expires).map_err(text)?;
             only(json!({ "tx": tx, "fee": fee }))
         }
     }

@@ -73,7 +73,7 @@ pub fn print(quotes: &[Quote], best: Option<On>) {
 }
 
 /// Four decimals are plenty for comparing.
-fn round(amount: i128) -> String {
+pub fn round(amount: i128) -> String {
     let step = 1_000;
     format_amount((amount + step / 2) / step * step)
 }
@@ -91,12 +91,13 @@ pub fn days(ledgers: u32) -> u32 {
 }
 
 /// Price of keeping a sealed capsule of `len` bytes on the ledger.
-pub async fn on_chain(state: &State, len: usize, ledgers: u32) -> Quote {
-    let cost = chain_cost(state, len, ledgers).await;
+pub async fn on_chain(state: &State, len: usize, ledgers: u32, temporary: bool) -> Quote {
+    let cost = chain_cost(state, len, ledgers, temporary).await;
     let note = match &cost {
         Ok((_, paid)) if *paid < ledgers => {
             format!("rent can be paid {} days ahead, so renew it", days(*paid))
         }
+        _ if temporary => "DELETED when the rent ends, unless renewed".into(),
         _ => "sleeps when the rent ends, is not deleted".into(),
     };
     Quote {
@@ -107,7 +108,12 @@ pub async fn on_chain(state: &State, len: usize, ledgers: u32) -> Quote {
 }
 
 /// Also returns for how many ledgers rent can be paid now. The rest is scaled.
-async fn chain_cost(state: &State, len: usize, ledgers: u32) -> Result<(i128, u32)> {
+async fn chain_cost(
+    state: &State,
+    len: usize,
+    ledgers: u32,
+    temporary: bool,
+) -> Result<(i128, u32)> {
     let shelf = state.shelf()?;
     let now = ledgers.min(state.chain.max_ledgers().await?);
     let sizes = capsule::part_sizes(len);
@@ -117,7 +123,7 @@ async fn chain_cost(state: &State, len: usize, ledgers: u32) -> Result<(i128, u3
         // New random bytes, as a part that is already stored costs nothing.
         let mut part = vec![0; size];
         getrandom::fill(&mut part).map_err(|e| anyhow::anyhow!("no randomness: {e}"))?;
-        let one = state.chain.shelf_quote(shelf, part, now).await?;
+        let one = state.chain.shelf_quote(shelf, part, now, temporary).await?;
         total += one * sizes.iter().filter(|s| **s == size).count() as i128;
     }
     if now < ledgers {

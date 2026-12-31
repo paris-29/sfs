@@ -486,7 +486,7 @@ pub async fn fetch_object(state: &State, object: &Object, dir: &Path) -> Result<
     Ok(out)
 }
 
-const ASLEEP: &str = "this file is not on the live ledger. If its rent ran out it is asleep, not lost, and paying rent wakes it: `sfs renew` for your own files";
+const ASLEEP: &str = "this file is not on the live ledger. If its rent ran out it is asleep, not lost, and paying rent wakes it: `sfs renew` for your own files. If it was stored with --temporary, it is gone";
 
 /// Stores all parts of a capsule. The root goes last, so that a file which can be
 /// found is complete.
@@ -495,6 +495,7 @@ pub async fn store_capsule(
     contract: Hash,
     capsule: Capsule,
     ledgers: u32,
+    temporary: bool,
 ) -> Result<Hash> {
     let id = capsule.id();
     let ledgers = ledgers.min(state.chain.max_ledgers().await?);
@@ -503,7 +504,7 @@ pub async fn store_capsule(
         let expected = capsule::hash(&part);
         let stored = state
             .chain
-            .shelf_put(contract, part, ledgers)
+            .shelf_put(contract, part, ledgers, temporary)
             .await
             .with_context(|| format!("cannot store part {} of {count}", i + 1))?;
         if stored != expected {
@@ -537,19 +538,20 @@ pub async fn fetch_capsule(
     Ok(capsule::open(&sealed, key)?)
 }
 
-/// How many ledgers the rent of a capsule still lasts. `None` if it is asleep.
-pub async fn capsule_left(state: &State, contract: Hash, id: &Hash) -> Result<Option<u32>> {
+/// How many ledgers the rent of a capsule still lasts, and whether it is deleted
+/// after that. `None` if it is not there any more.
+pub async fn capsule_left(state: &State, contract: Hash, id: &Hash) -> Result<Option<(u32, bool)>> {
     let Some(root) = state.chain.shelf_read(contract, id).await? else {
         return Ok(None);
     };
-    let mut left = root.left;
+    let (mut left, temporary) = (root.left, root.temporary);
     if let Root::Pieces(ids) = capsule::read_root(&root.data)? {
         for id in ids {
             let part = state.chain.shelf_read(contract, &id).await?;
             left = left.min(part.map_or(0, |p| p.left));
         }
     }
-    Ok((left > 0).then_some(left))
+    Ok((left > 0).then_some((left, temporary)))
 }
 
 /// Pays rent for a capsule, waking it up if it is asleep.

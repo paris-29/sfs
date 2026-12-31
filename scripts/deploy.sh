@@ -34,6 +34,24 @@ id=$("$STELLAR" contract deploy --wasm "$wasm" --source "$source" --network "$ne
 shelf_wasm=contracts/target/wasm32v1-none/release/sfs_shelf.wasm
 shelf=$("$STELLAR" contract deploy --wasm "$shelf_wasm" --source "$source" --network "$network" | tail -1)
 
+# Rent of the contracts themselves, as far ahead as the network allows. Otherwise it
+# is added to what the first users pay, and is more than the price of their files.
+for one in "$id" "$shelf"; do
+  "$STELLAR" contract extend --id "$one" --ledgers-to-extend "${PREPAY:-3000000}" \
+    --durability persistent --source "$source" --network "$network" >/dev/null
+done
+for one in "$wasm" "$shelf_wasm"; do
+  "$STELLAR" contract extend --wasm "$one" --ledgers-to-extend "${PREPAY:-3000000}" \
+    --durability persistent --source "$source" --network "$network" >/dev/null
+done
+
+# Files stay in the contract that they were stored in, so the website looks there too.
+older=$(node -e '
+  const fs = require("fs"), file = process.argv[1];
+  const now = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
+  const all = now ? [{ deals: now.contract, shelf: now.shelf }, ...(now.older ?? [])] : [];
+  console.log(JSON.stringify(all));' "deployments/$network.json")
+
 mkdir -p deployments
 cat >"deployments/$network.json" <<JSON
 {
@@ -44,7 +62,8 @@ cat >"deployments/$network.json" <<JSON
   "wasm_sha256": "$(sha256sum "$wasm" | cut -d' ' -f1)",
   "shelf": "$shelf",
   "shelf_wasm_sha256": "$(sha256sum "$shelf_wasm" | cut -d' ' -f1)",
-  "commit": "$commit"
+  "commit": "$commit",
+  "older": $older
 }
 JSON
 echo "deployed $id and $shelf"

@@ -30,12 +30,21 @@
       <span id="hint">or drop them here, up to 64 KB</span>
       <input id="picker" type="file" multiple hidden>
     </div>
-    <div id="status" role="status" hidden></div>
-    <div id="trouble" role="alert" hidden></div>
+    <form id="plan" hidden>
+      <strong id="plan-title"></strong>
+      <fieldset id="days"><legend>How long?</legend></fieldset>
+      <fieldset id="ends"><legend>And then?</legend>
+        <label class="choice"><input type="radio" name="end" value="sleep" checked><span><b>Goes to sleep</b><small>Not lost. You can pay to wake it up.</small></span><output id="price-sleep"></output></label>
+        <label class="choice"><input type="radio" name="end" value="delete"><span><b>Gets deleted</b><small>Costs less. Gone for good, unless you add time.</small></span><output id="price-delete"></output></label>
+      </fieldset>
+      <p id="elsewhere"></p>
+      <div class="join"><button id="store">Store on chain</button><button id="plan-cancel" class="quiet" type="button">Cancel</button></div>
+    </form>
     <div id="done" hidden>
       <strong id="done-title"></strong>
       <label for="done-link">Anyone with this link can open it</label>
       <div class="join"><input id="done-link" readonly><button id="done-copy" type="button">Copy link</button></div>
+      <a id="done-expert" target="_blank" rel="noopener noreferrer">Check it on Stellar Expert</a>
     </div>
 
     <form id="form" autocomplete="off">
@@ -56,6 +65,16 @@
         <select id="network"></select>
         <label for="rpc">Stellar server</label>
         <input id="rpc" spellcheck="false" inputmode="url">
+      </details>
+      <details>
+        <summary>Good to know</summary>
+        <ul>
+          <li>Your files are locked before they leave this browser. We never see them or your keys, and there is no tracking.</li>
+          <li>Anyone can see that your wallet stored something, when, and how big it is.</li>
+          <li>Whoever has a link can open that upload. A link cannot be taken back.</li>
+          <li>You cannot delete a file early. It stays until its time runs out.</li>
+          <li>Testnet is for trying things out and gets wiped now and then. Keep your own copy.</li>
+        </ul>
       </details>
     </form>
   </section>
@@ -82,7 +101,9 @@
         <button role="tab" id="tab-noise" data-tab="noise">What the network sees</button>
       </div>
       <label class="switch" id="online-box"><input type="checkbox" id="online"> Internet for this page</label>
+      <button id="longer" class="quiet" type="button" hidden>Add time</button>
       <button id="copy" class="quiet" type="button" hidden>Copy link</button>
+      <a id="expert" class="button quiet" target="_blank" rel="noopener noreferrer" hidden>Stellar Expert</a>
       <button id="save" class="quiet" type="button">Download</button>
       <button id="back" type="button">Close</button>
     </div>
@@ -91,7 +112,22 @@
   </section>
 </main>
 
+<dialog id="keep" aria-labelledby="keep-title">
+  <form method="dialog">
+    <h2 id="keep-title"></h2>
+    <fieldset id="keep-days"><legend>Keep it for this long, from today</legend></fieldset>
+    <div class="join"><button value="pay">Add time</button><button class="quiet" value="">Cancel</button></div>
+  </form>
+</dialog>
+
+<div id="say">
+  <div id="status" role="status" hidden><span id="status-text"></span><button id="stop" class="quiet" type="button" hidden>Cancel</button></div>
+  <div id="trouble" role="alert" hidden></div>
+</div>
+
 <script>
+/*GSAP*/
+/*MOTION*/
 /*READER*/
 /*WALLET*/
 /*FRAME*/

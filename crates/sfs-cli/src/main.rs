@@ -170,6 +170,10 @@ pub struct PlaceArgs {
     /// Most to pay for keeping it on chain, in XLM
     #[arg(long, default_value = "5")]
     max_cost: String,
+    /// On chain, pay for the time asked for and nothing more. Costs half the rent or
+    /// less, but the file is deleted at the end, not just put to sleep
+    #[arg(long)]
+    temporary: bool,
     /// Shards needed to restore the data [default: 2]
     #[arg(long)]
     data: Option<u8>,

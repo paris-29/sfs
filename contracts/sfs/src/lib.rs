@@ -223,7 +223,7 @@ impl Sfs {
             terms,
         } in offers.iter()
         {
-            if env.storage().persistent().has(&Key::Deal(id)) {
+            if env.storage().persistent().has(&id) {
                 return Err(Error::IdTaken);
             }
             get_provider(&env, &provider)?;
@@ -342,12 +342,13 @@ impl Sfs {
             seed: env.crypto().sha256(&preimage).into(),
         };
         put(&env, &Key::Beacon, &beacon, config(&env).epoch_ledgers);
-        // Rent for the contract itself is its largest running cost. Every epoch
-        // buys two epochs, so no single caller ever gets a large bill.
+        // Rent for the contract itself is its largest running cost. It is paid in
+        // advance when the contract is deployed. If that is about to run out, every
+        // epoch buys two epochs, so no single caller ever gets a large bill.
         let step = config(&env).epoch_ledgers.saturating_mul(2);
         env.storage()
             .instance()
-            .extend_ttl_with_limits((30 * DAY).max(step), 1, step);
+            .extend_ttl_with_limits((5 * DAY).max(step), 1, step);
         BeaconSet {
             epoch: now,
             seed: beacon.seed.clone(),
@@ -596,7 +597,7 @@ fn get_provider(env: &Env, address: &Address) -> Result<Provider, Error> {
 fn get_deal(env: &Env, id: u64) -> Result<Deal, Error> {
     env.storage()
         .persistent()
-        .get::<_, Record>(&Key::Deal(id))
+        .get::<_, Record>(&id)
         .map(Deal::from)
         .ok_or(Error::DealNotFound)
 }
@@ -609,14 +610,18 @@ fn put_deal(env: &Env, id: u64, deal: Deal) {
         _ => 0,
     };
     let left = last.saturating_sub(epoch(env)) * config(env).epoch_ledgers;
-    put(env, &Key::Deal(id), &Record::from(deal), left);
+    put(env, &id, &Record::from(deal), left);
 }
 
 // Stores `value` and keeps it live for up to `ttl` more ledgers, at most 30
 // days at a time. Rent is only topped up when less than half is left. Entries
 // that do run out are archived by the network, not lost, and are restored on
 // their next use.
-fn put<V: IntoVal<Env, Val>>(env: &Env, key: &Key, value: &V, ttl: u32) {
+fn put<K, V>(env: &Env, key: &K, value: &V, ttl: u32)
+where
+    K: IntoVal<Env, Val>,
+    V: IntoVal<Env, Val>,
+{
     let store = env.storage().persistent();
     store.set(key, value);
     let ttl = ttl.min(30 * DAY).min(env.storage().max_ttl());

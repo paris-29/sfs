@@ -65,6 +65,9 @@ building, it works on the local network too.
 
 `scripts/devnet.sh down` stops the network and deletes it.
 
+`sfs put --on chain --temporary` costs half the rent or less, but the file is deleted when
+the time ends. [Where files can live](docs/OPTIONS.md) has the details.
+
 To use a real network, see [Running on testnet](docs/TESTNET.md).
 
 ## Commands
