@@ -77,3 +77,19 @@ before you rely on it.
 
 The contract, the cryptography and the nodes have **not been audited**. Use
 testnet.
+
+## Logging in with a wallet
+
+The website cannot see the secret key of a wallet. It has the wallet sign one fixed message
+and derives the key of every file from that signature.
+
+- **That signature opens all files uploaded with the wallet.** Another website that gets you to sign
+  the same message can read them. The message says so, but a wallet cannot tell sites apart
+  for you. It cannot spend anything with it.
+- The signature is kept in memory until you log out or close the page. It is never stored.
+- A shared link holds the key of one upload only.
+- The list of files is encrypted, on chain and in the browser. The network can still see
+  which account stored something, when, and about how large it is.
+- The website shows the server's price for a transaction. The wallet shows what you sign:
+  check it there.
+- Losing the wallet loses the files that you have no link for.

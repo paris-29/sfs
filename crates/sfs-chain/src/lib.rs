@@ -57,7 +57,7 @@ impl Error {
 
 /// An account or contract address.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Address(ScAddress);
+pub struct Address(pub(crate) ScAddress);
 
 impl std::fmt::Display for Address {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

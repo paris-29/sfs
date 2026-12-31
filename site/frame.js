@@ -364,22 +364,22 @@ class Site {
   }
 
   /** A bare page around a picture, sound or film. */
-  media(path) {
+  media(path, dark) {
     const type = typeOf(path);
     const kind = { image: "img", video: "video controls", audio: "audio controls" }[type.split("/")[0]];
     if (!kind) return null;
     return `<!doctype html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${policy(false)}">
-<style>html,body{height:100%;margin:0}body{display:grid;place-items:center;background:#f4f4f1}
+<style>html,body{height:100%;margin:0}body{display:grid;place-items:center;background:${dark ? "#1c1b17" : "#f4f4f1"}}
 img,video{max-width:100%;max-height:100%}</style>
 <${kind} src="${this.data(path)}" alt="">`;
   }
 
   /** What to put into the frame, or null if this can only be downloaded. */
-  show(fullPath, online) {
+  show(fullPath, online, dark) {
     const path = this.inner(fullPath);
     if (typeOf(path) === "text/html") return this.page(path, online);
-    return this.media(path);
+    return this.media(path, dark);
   }
 }
 

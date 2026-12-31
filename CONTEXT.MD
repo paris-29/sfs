@@ -27,6 +27,7 @@ replication, large files on chain.
 | Contract | Rust, `soroban-sdk` 30 | Stellar's native contract stack |
 | Payment | any Stellar asset contract, XLM by default | fixed at deployment |
 | Website | one HTML file, Rust as WebAssembly | keys never leave the browser |
+| Website login | a signature by the Freighter wallet | file keys come from it, so there is no password to keep |
 | Client and node | Rust 1.93, `tokio`, `axum`, `reqwest`, `clap` | one language, shared code |
 | Encryption | XChaCha20-Poly1305, HKDF-SHA256 | fast without special hardware, simple nonces |
 | Redundancy | Reed-Solomon (`reed-solomon-simd`) | survives losses with less space than copies |

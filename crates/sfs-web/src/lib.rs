@@ -1,5 +1,5 @@
 //! The part of SFS that the website runs in the visitor's browser: links, ledger
-//! entries, decryption and erasure coding. It has no network access. The page
+//! entries, encryption, erasure coding, and transactions for a wallet to sign. It has no network access. The page
 //! does the fetching and hands over what it got, and nothing here believes any of
 //! it without checking.
 //!
@@ -9,13 +9,13 @@
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sfs_chain::{Deal, Provider, Status, contract_id, contract_text, ledger};
+use sfs_chain::{Address, Deal, Head, Provider, Status, contract_id, contract_text, ledger, val};
 use sfs_core::{
     capsule::{self, Root},
     codec::{self, Layout},
-    index::{File, Home},
-    keys::ObjectKey,
-    link::{Item, Link, Parsed},
+    index::{File, Home, check_path},
+    keys::{ObjectKey, WebKey},
+    link::{self, Item, Link, Parsed},
     merkle::{CHUNK, Hash, Tree},
 };
 use stellar_xdr::ScVal;
@@ -79,7 +79,77 @@ enum Request {
         n: u8,
         have: Vec<usize>,
     },
+    /// Encrypts files, given back to back as binary data, into one part. `secret` is
+    /// what the wallet signed, and `salt` is random.
+    Seal {
+        secret: String,
+        salt: String,
+        files: Vec<Named>,
+    },
+    /// Key of a file that was stored with this salt.
+    FileKey {
+        secret: String,
+        salt: String,
+    },
+    /// Encrypts the list of files, given as binary data.
+    SealList {
+        secret: String,
+        nonce: String,
+    },
+    OpenList {
+        secret: String,
+    },
+    MakeLink {
+        passphrase: String,
+        contract: String,
+        id: String,
+        key: String,
+    },
+    AccountKey {
+        who: String,
+    },
+    ReadAccount {
+        xdr: String,
+    },
+    HeadCall {
+        contract: String,
+        who: String,
+    },
+    ReadHead {
+        xdr: String,
+    },
+    /// Transaction that stores a part, given as binary data.
+    PutTx {
+        contract: String,
+        who: String,
+        seq: String,
+        ledgers: u32,
+    },
+    /// Transaction that saves the sealed list, given as binary data.
+    ListTx {
+        contract: String,
+        who: String,
+        seq: String,
+        version: u32,
+    },
+    /// Fills in what simulation found out, so that a wallet can sign it.
+    Prepare {
+        tx: String,
+        resources: String,
+        min_fee: String,
+        expires: u64,
+        signed_by_source: bool,
+    },
 }
+
+#[derive(Deserialize)]
+struct Named {
+    path: String,
+    len: u64,
+}
+
+/// Room for an entry in the network's fee market, in stroops.
+const INCLUSION_FEE: u32 = 10_000;
 
 fn hash(text: &str, what: &str) -> Result<Hash> {
     let text = text.trim();
@@ -96,6 +166,36 @@ fn hash(text: &str, what: &str) -> Result<Hash> {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex<const N: usize>(text: &str) -> Result<[u8; N]> {
+    let bytes: Option<Vec<u8>> = (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
+        .collect();
+    bytes
+        .and_then(|b| b.try_into().ok())
+        .ok_or_else(|| "that is not the right kind of secret".into())
+}
+
+fn web_key(secret: &str) -> Result<WebKey> {
+    Ok(WebKey::new(&unhex::<64>(secret)?))
+}
+
+/// A next transaction of `who`, whose last one had the number `seq`.
+fn wallet_call(
+    contract: &str,
+    who: &str,
+    seq: &str,
+    function: &str,
+    args: Vec<ScVal>,
+) -> Result<(Value, Vec<u8>)> {
+    let who: Address = who.parse().map_err(text)?;
+    let seq: i64 = seq.parse().map_err(text)?;
+    let contract = contract_id(contract).map_err(text)?;
+    let next = seq.checked_add(1).ok_or("the account cannot send more")?;
+    let tx = ledger::call_xdr(&who, contract, function, args, next).map_err(text)?;
+    Ok((json!({ "tx": tx }), Vec::new()))
 }
 
 fn text(e: impl std::fmt::Display) -> String {
@@ -242,6 +342,128 @@ fn handle(request: Request, data: &[u8]) -> Result<(Value, Vec<u8>)> {
             codec::decode(sources, &key, layout, len, &mut out).map_err(text)?;
             Ok((json!({}), out))
         }
+        Request::Seal {
+            secret,
+            salt,
+            files,
+        } => {
+            let mut table: Vec<(String, File)> = Vec::new();
+            let mut offset = 0u64;
+            for Named { path, len } in files {
+                // Whatever gets past here could be stored but never opened again.
+                check_path(&path).map_err(|_| {
+                    format!("rename {path:?} first: a file name cannot have : or \\ in it")
+                })?;
+                if table.iter().any(|(p, _)| *p == path) {
+                    return Err(format!("there are two files called {path:?}"));
+                }
+                let file = File {
+                    object: 0,
+                    offset,
+                    len,
+                    executable: false,
+                };
+                offset = offset.checked_add(len).ok_or("that is too much")?;
+                table.push((path, file));
+            }
+            if table.is_empty() || offset != data.len() as u64 {
+                return Err("there is nothing to store".into());
+            }
+            let key = web_key(&secret)?.file(&unhex(&salt)?);
+            let mut sealed = capsule::seal(&table, data, &key).map_err(text)?;
+            if sealed.parts.len() > 1 {
+                let size = sealed.size().div_ceil(1000);
+                return Err(format!(
+                    "this is {size} KB after compression, and 65 KB is the most that fits. Use the sfs command for bigger files"
+                ));
+            }
+            let id = hex(&sealed.id());
+            let part = sealed.parts.pop().expect("there is always a root");
+            Ok((json!({ "id": id, "key": hex(&key.0) }), part))
+        }
+        Request::FileKey { secret, salt } => {
+            let key = web_key(&secret)?.file(&unhex(&salt)?);
+            only(json!({ "key": hex(&key.0) }))
+        }
+        Request::SealList { secret, nonce } => {
+            let sealed = web_key(&secret)?.list().seal_with(unhex(&nonce)?, data);
+            Ok((json!({}), sealed))
+        }
+        Request::OpenList { secret } => {
+            let list = web_key(&secret)?.list().open(data).map_err(text)?;
+            Ok((json!({}), list))
+        }
+        Request::MakeLink {
+            passphrase,
+            contract,
+            id,
+            key,
+        } => {
+            let link = Link {
+                network: link::network(&passphrase),
+                items: vec![Item::Ledger {
+                    contract: contract_id(&contract).map_err(text)?,
+                    id: hash(&id, "file id")?,
+                    key: ObjectKey(hash(&key, "key")?),
+                }],
+            };
+            only(json!({ "link": link.to_string() }))
+        }
+        Request::AccountKey { who } => {
+            let who = who.parse().map_err(text)?;
+            only(json!({ "key": ledger::account_key_xdr(&who).map_err(text)? }))
+        }
+        Request::ReadAccount { xdr } => {
+            let (seq, balance) = ledger::read_account_xdr(&xdr).map_err(text)?;
+            only(json!({ "seq": seq.to_string(), "balance": balance.to_string() }))
+        }
+        Request::HeadCall { contract, who } => {
+            let who: Address = who.parse().map_err(text)?;
+            let contract = contract_id(&contract).map_err(text)?;
+            let tx = ledger::view_xdr(contract, "head", vec![(&who).into()]).map_err(text)?;
+            only(json!({ "tx": tx }))
+        }
+        Request::ReadHead { xdr } => {
+            let head: Option<Head> = ledger::read_result(&xdr).map_err(text)?;
+            let (version, list) = head.map_or((0, Vec::new()), |h| (h.version, h.data));
+            Ok((json!({ "version": version }), list))
+        }
+        Request::PutTx {
+            contract,
+            who,
+            seq,
+            ledgers,
+        } => {
+            let args = vec![val::bytes(data.to_vec()).map_err(text)?, ledgers.into()];
+            wallet_call(&contract, &who, &seq, "put", args)
+        }
+        Request::ListTx {
+            contract,
+            who,
+            seq,
+            version,
+        } => {
+            let owner: Address = who.parse().map_err(text)?;
+            let list = val::bytes(data.to_vec()).map_err(text)?;
+            let args = vec![(&owner).into(), version.into(), list];
+            wallet_call(&contract, &who, &seq, "set_head", args)
+        }
+        Request::Prepare {
+            tx,
+            resources,
+            min_fee,
+            expires,
+            signed_by_source,
+        } => {
+            let simulated = ledger::Simulated {
+                data: resources,
+                min_fee: min_fee.parse().map_err(text)?,
+            };
+            let (tx, fee) =
+                ledger::prepare_xdr(&tx, &simulated, INCLUSION_FEE, expires, signed_by_source)
+                    .map_err(text)?;
+            only(json!({ "tx": tx, "fee": fee }))
+        }
     }
 }
 
@@ -355,6 +577,60 @@ mod tests {
         assert_eq!(opened["files"][0]["path"], "index.html");
         let wrong = json!({"op": "open", "key": "00".repeat(32)});
         assert!(ask(wrong, &inside).is_err());
+    }
+
+    #[test]
+    fn what_a_wallet_stores_can_be_opened_by_link() {
+        let (secret, salt) = ("ab".repeat(64), "01".repeat(8));
+        let seal = |files: Value, data: &[u8]| {
+            let request = json!({"op": "seal", "secret": secret, "salt": salt, "files": files});
+            ask(request, data)
+        };
+        let files = json!([{"path": "a/index.html", "len": 2}, {"path": "a/b.txt", "len": 3}]);
+        let (made, part) = seal(files.clone(), b"hibob").unwrap();
+        let request = json!({"op": "file_key", "secret": secret, "salt": salt});
+        assert_eq!(ask(request, &[]).unwrap().0["key"], made["key"]);
+
+        let link = ask(
+            json!({"op": "make_link", "passphrase": "test", "contract": contract_text(&[1; 32]),
+            "id": made["id"], "key": made["key"]}),
+            &[],
+        )
+        .unwrap()
+        .0;
+        let (found, _) = ask(json!({"op": "link", "text": link["link"]}), &[]).unwrap();
+        assert_eq!(found["items"][0]["id"], made["id"]);
+        let (_, inside) = ask(json!({"op": "root"}), &part).unwrap();
+        let (opened, data) = ask(json!({"op": "open", "key": made["key"]}), &inside).unwrap();
+        assert_eq!(
+            (opened["files"][1]["offset"].as_u64(), &data[..]),
+            (Some(2), &b"hibob"[..])
+        );
+
+        // None of these may be stored, as they could not be opened again.
+        assert!(seal(files, b"four").is_err());
+        assert!(seal(json!([]), b"").is_err());
+        for name in ["a:b", "../x", "", "a//b", "a\\b"] {
+            assert!(seal(json!([{"path": name, "len": 1}]), b"x").is_err());
+        }
+        let twice = json!([{"path": "a", "len": 1}, {"path": "a", "len": 1}]);
+        assert!(seal(twice, b"xy").is_err());
+        let noise: Vec<u8> = (0..4000u32)
+            .flat_map(|i| capsule::hash(&i.to_le_bytes()))
+            .collect();
+        let much = json!([{"path": "a", "len": noise.len()}]);
+        assert!(seal(much, &noise).unwrap_err().contains("KB"));
+    }
+
+    #[test]
+    fn a_list_only_opens_for_its_wallet() {
+        let secret = "cd".repeat(64);
+        let request = json!({"op": "seal_list", "secret": secret, "nonce": "07".repeat(24)});
+        let (_, sealed) = ask(request, b"list").unwrap();
+        let open = |secret: &str| ask(json!({"op": "open_list", "secret": secret}), &sealed);
+        assert_eq!(open(&secret).unwrap().1, b"list");
+        assert!(open(&"ce".repeat(64)).is_err());
+        assert!(open("zz").is_err());
     }
 
     #[test]

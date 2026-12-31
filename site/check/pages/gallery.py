@@ -1,4 +1,4 @@
-# Draws the picture for the lockers demo: python3 site/demo/gallery.py (needs Pillow)
+# Draws the picture for the lockers demo: python3 site/check/pages/gallery.py (needs Pillow)
 from PIL import Image, ImageDraw
 import random
 random.seed(7)

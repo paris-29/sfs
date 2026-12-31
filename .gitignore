@@ -5,4 +5,4 @@ target/
 *.key
 test_snapshots/
 site/dist/
-site/demo/gallery/lockers.png
+site/check/pages/gallery/lockers.png

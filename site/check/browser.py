@@ -3,8 +3,8 @@
     browser.py <url> <folder for screenshots> <folder with links> [basic|hostile|phone ...]
 
 Needs playwright for Python and Chromium ($CHROMIUM, default /usr/bin/chromium).
-The folder with links holds what `sfs share` printed for site/demo/hello,
-site/demo/gallery and site/check/hostile:
+The folder with links holds what `sfs share` printed for site/check/pages/hello,
+site/check/pages/gallery and site/check/hostile:
 
     sfs share hello >links/hello.link 2>links/hello.parts
 
@@ -33,7 +33,7 @@ with sync_playwright() as p:
         pg.on("console", lambda m: pg.log.append(f"{m.type}: {m.text[:300]}")); pg.on("pageerror", lambda e: pg.log.append(f"pageerror: {e}"))
         def sink(r): hits.append(r.request.url); r.fulfill(status=200, body="window.x=1", headers={"access-control-allow-origin": "*"})
         c.route("https://sink.test/**", sink)
-        pg.goto(url); pg.select_option("#network", "local"); return pg
+        pg.goto(url); pg.click("#where summary"); pg.select_option("#network", "local"); return pg
     def paste(pg, n):
         pg.fill("#link", link(n)); pg.wait_for_timeout(150); pg.click("#go"); pg.wait_for_selector("#view:not([hidden]), #trouble:not([hidden])", timeout=20000)
     def inner(pg): return pg.query_selector("#screen iframe").content_frame()
@@ -79,7 +79,7 @@ with sync_playwright() as p:
             got = [k for k, v in R.items() if v.startswith("GOT") and k not in ("webrtc", "beacon", "fetch https")]
             ok("nothing read from the site", not got, got); ok("nothing sent to a plain http address", not leaked, leaked)
             ok("https only when allowed", bool(web) == online, web); n = udp(); ok("no webrtc packets", n == 0, f"{n} packets")
-            ok("site still works", pg.is_visible("#files") and pg.title() == "Open an SFS file" and not popups, popups); hits.clear()
+            ok("site still works", pg.is_visible("#files") and pg.title().startswith("SFS") and not popups, popups); hits.clear()
             for f in sorted((pathlib.Path(__file__).parent / "hostile").glob("[nr]*-*.html")):
                 pg.click(f"#files button:has-text('{f.name}')"); pg.wait_for_timeout(1100); n = f.name[:-5]; ud = udp()
                 fr = [x.url for x in pg.frames[1:]]; ok(n, not ud and not hits and pg.url.startswith(url) and not popups, f"udp={ud} hits={hits} frames={fr}"); hits.clear()

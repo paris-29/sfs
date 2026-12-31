@@ -1,6 +1,6 @@
 // The reader against the local network, no browser involved.
 //   node site/check/reader.mjs hello.link gallery.link
-// Each file holds a link from `sfs share`, for the folders in site/demo. The first must be on chain.
+// Each file holds a link from `sfs share`, for the folders in site/check/pages. The first must be on chain.
 import fs from "node:fs"; import vm from "node:vm";
 const root=new URL("../../",import.meta.url).pathname, site=root+"site/", RPC=process.env.SFS_RPC??"http://127.0.0.1:8123/rpc", links=process.argv.slice(2);
 const src=fs.readFileSync(site+"reader.js","utf8")+"\nglobalThis.X={Core,Reader,networkId,NETWORKS}";
@@ -12,7 +12,7 @@ for (const name of links) {
   const link=fs.readFileSync(name,"utf8").match(/sfs2:\S+/)[0];
   const {network,items}=core.ask({op:"link",text:link});
   const t=Date.now(); const r=await new X.Reader(core,RPC).open(items[0]);
-  let same=r.files.every(f=>Buffer.compare(Buffer.from(f.bytes),fs.readFileSync(site+"demo/"+f.path))===0);
+  let same=r.files.every(f=>Buffer.compare(Buffer.from(f.bytes),fs.readFileSync(site+"check/pages/"+f.path))===0);
   console.log(name,network,await X.networkId(X.NETWORKS.local.passphrase),r.on,r.files.length,"files same:",same,{...r,noise:undefined,files:undefined},Date.now()-t+"ms");
   // wrong key
   const bad=structuredClone(items[0]); bad.key=bad.key.replace(/^../,(x)=>x==="00"?"01":"00");

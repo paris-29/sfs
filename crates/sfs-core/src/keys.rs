@@ -16,6 +16,8 @@ use sha2::Sha256;
 
 const NONCE: usize = 24;
 const CONTEXT: &[u8] = b"sfs/v1/head";
+const WEB_LIST: &[u8] = b"sfs/v1/web/list";
+const WEB_FILE: &[u8] = b"sfs/v1/web/file";
 
 /// Key of a single object. Never reused for another object.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,22 +36,51 @@ impl std::fmt::Debug for ObjectKey {
     }
 }
 
+fn derive(secret: &[u8], context: &[&[u8]]) -> [u8; 32] {
+    let mut key = [0; 32];
+    Hkdf::<Sha256>::new(None, secret)
+        .expand_multi_info(context, &mut key)
+        .expect("32 bytes is a valid length");
+    key
+}
+
+/// What the website derives its keys from: a wallet's signature of a fixed message.
+/// Wallets do not hand out the secret key, but always sign the same way.
+pub struct WebKey(Vec<u8>);
+
+impl WebKey {
+    pub fn new(signature: &[u8]) -> Self {
+        Self(signature.to_vec())
+    }
+
+    /// Key of the file that was given this salt. Salts are random, never counted:
+    /// two browsers that do not know of each other must not pick the same one.
+    pub fn file(&self, salt: &[u8; 8]) -> ObjectKey {
+        ObjectKey(derive(&self.0, &[WEB_FILE, salt]))
+    }
+
+    /// Key for the list of files.
+    pub fn list(&self) -> HeadKey {
+        HeadKey(XChaCha20Poly1305::new(&derive(&self.0, &[WEB_LIST]).into()))
+    }
+}
+
 /// Seals the pointer that an account publishes on chain.
 pub struct HeadKey(XChaCha20Poly1305);
 
 impl HeadKey {
     /// `seed` is the 32-byte Stellar secret seed.
     pub fn derive(seed: &[u8; 32]) -> Self {
-        let mut key = [0; 32];
-        Hkdf::<Sha256>::new(None, seed)
-            .expand(CONTEXT, &mut key)
-            .expect("32 bytes is a valid length");
-        Self(XChaCha20Poly1305::new(&key.into()))
+        Self(XChaCha20Poly1305::new(&derive(seed, &[CONTEXT]).into()))
     }
 
     #[cfg(feature = "random")]
     pub fn seal(&self, plain: &[u8]) -> Vec<u8> {
-        let nonce: [u8; NONCE] = random();
+        self.seal_with(random(), plain)
+    }
+
+    /// `nonce` has to be random.
+    pub fn seal_with(&self, nonce: [u8; NONCE], plain: &[u8]) -> Vec<u8> {
         let payload = Payload {
             msg: plain,
             aad: CONTEXT,
@@ -89,6 +120,17 @@ mod tests {
         sealed[30] ^= 1;
         assert!(key.open(&sealed).is_err());
         assert!(key.open(&[0; 3]).is_err());
+    }
+
+    #[test]
+    fn website_keys_differ_from_each_other() {
+        let web = WebKey::new(&[1; 64]);
+        assert!(web.file(&[0; 8]) != web.file(&[1; 8]));
+        assert!(web.file(&[0; 8]) == WebKey::new(&[1; 64]).file(&[0; 8]));
+        let sealed = web.list().seal(b"list");
+        assert_eq!(web.list().open(&sealed).unwrap(), b"list");
+        assert!(WebKey::new(&[2; 64]).list().open(&sealed).is_err());
+        assert!(HeadKey::derive(&[1; 32]).open(&sealed).is_err());
     }
 
     #[test]

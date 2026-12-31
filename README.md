@@ -55,9 +55,13 @@ cargo build -p sfs-web --profile web --target wasm32-unknown-unknown --lib
 node site/build.mjs
 python3 -m http.server 8080 --bind 127.0.0.1 --directory site/dist
 
-sfs put site/demo/hello
+sfs put site/check/pages/hello
 sfs share hello                     # paste this at http://127.0.0.1:8080
 ```
+
+The site can also store files, up to 64 KB, with the [Freighter](https://www.freighter.app)
+wallet. That works on testnet. If you load the settings of `scripts/devnet.sh` before
+building, it works on the local network too.
 
 `scripts/devnet.sh down` stops the network and deletes it.
 

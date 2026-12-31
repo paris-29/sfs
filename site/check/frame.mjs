@@ -6,13 +6,13 @@ vm.runInThisContext(fs.readFileSync(site+"frame.js","utf8")+"\nglobalThis.F={Sit
 const load=(d)=>fs.readdirSync(d,{recursive:true}).filter(f=>fs.statSync(path.join(d,f)).isFile()).map(f=>({path:path.basename(d)+"/"+f,bytes:new Uint8Array(fs.readFileSync(path.join(d,f)))}));
 const run=async(html)=>{const log=[];const vc=new VirtualConsole();for(const k of ["log","error","warn","jsdomError"])vc.on(k,(...a)=>log.push(k+": "+a.map(x=>x?.message??x).join(" ").slice(0,200)));
  const d=new JSDOM(html,{runScripts:"dangerously",pretendToBeVisual:true,virtualConsole:vc,url:"about:srcdoc"});await new Promise(r=>setTimeout(r,200));return{d,w:d.window,doc:d.window.document,log}};
-{ const s=new F.Site(load(site+"demo/hello")); const h=s.show("hello/index.html",false); const {w,doc,log}=await run(h);
+{ const s=new F.Site(load(site+"check/pages/hello")); const h=s.show("hello/index.html",false); const {w,doc,log}=await run(h);
  doc.getElementById("tap").click(); doc.getElementById("tap").click();
  console.log("hello:",doc.querySelector("h1").textContent,"| n",doc.getElementById("n").textContent,"| img",doc.images[0].getAttribute("src").slice(0,30),"| links",doc.querySelectorAll("link").length,"| base",doc.baseURI,log);
  const msgs=[]; w.parent.postMessage=(m)=>msgs.push(m); doc.querySelector("a").click(); console.log(msgs); }
 { const dir="/tmp/tricky"; fs.rmSync(dir,{recursive:true,force:true}); fs.mkdirSync(dir+"/css/img",{recursive:true}); fs.mkdirSync(dir+"/js"); fs.mkdirSync(dir+"/docs");
  const w8=(f,t)=>fs.writeFileSync(path.join(dir,f),t);
- w8("css/main.css",'@import "base.css";\nbody{background:url(img/dot.png)}'); w8("css/base.css","h1{color:red}"); fs.copyFileSync(site+"demo/hello/logo.png",dir+"/css/img/dot.png");
+ w8("css/main.css",'@import "base.css";\nbody{background:url(img/dot.png)}'); w8("css/base.css","h1{color:red}"); fs.copyFileSync(site+"check/pages/hello/logo.png",dir+"/css/img/dot.png");
  w8("js/a.js",'document.title="$& a ran"; const s="<script>alert(1)<\/script>"; window.a=s;'); w8("js/m.js",'import {x} from "./n.js"; window.mod=x;'); w8("js/n.js","export const x=42;"); w8("data.json",'{"v":"a b"}');
  w8("docs/index.html",'<h1>docs</h1>'); w8("a b.html","<p>space</p>");
  w8("index.html",`<!doctype html><html><head><meta http-equiv="refresh" content="0;url=https://evil.example"><base href="https://evil.example/"><link rel="stylesheet" href="css/main.css?v=2"><script defer src="js/a.js"></script><script type="module" src="./js/m.js"></script></head>

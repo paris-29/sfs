@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Open an SFS file</title>
-<meta name="description" content="Opens files stored with SFS, the Stellar File System. Paste a link, or a contract, file id and key, and the page fetches the file from the Stellar ledger or from storage nodes, checks it, decrypts it in the browser and shows it, web pages included. White with a yellow panel. A viewer for encrypted on-chain files.">
+<title>SFS, your locker on Stellar</title>
+<meta name="description" content="Store small files on Stellar, encrypted in your browser, and open them with a link.">
 <!--POLICY-->
 <style>
 /*STYLE*/
@@ -12,24 +12,37 @@
 </head>
 <body>
 <header>
-  <a class="brand" href="#" id="home" aria-label="SFS, open another file">
+  <a class="brand" href="#" id="home" aria-label="SFS, start page">
     <svg viewBox="0 0 40 40" width="32" height="32" aria-hidden="true"><path d="M2 2h16v16H2zM22 22h16v16H22zM2 22h16v16H2z"/><path class="lit" d="M22 2h16v16H22z"/><path class="knob" d="M13 9h2v3h-2zM33 9h2v3h-2zM13 29h2v3h-2zM33 29h2v3h-2z"/></svg>
     <span>SFS</span>
   </a>
-  <p id="note" hidden></p>
-  <button id="another" class="quiet" hidden>Open another</button>
+  <button id="theme" class="quiet" type="button"></button>
+  <button id="wallet" class="quiet" type="button">Connect wallet</button>
 </header>
 
 <main id="start">
   <section class="ask">
-    <h1>Open a stored file</h1>
-    <p>Files in SFS are locked before they leave the owner's computer. Bring the key, and this page unlocks them here, in your browser.</p>
-    <div id="examples" hidden></div>
+    <h1>Your locker on Stellar</h1>
+    <p>Files are locked in your browser, then stored on chain. Only someone with the link can open them.</p>
+
+    <div id="drop">
+      <button id="upload" type="button">Upload files</button>
+      <span id="hint">or drop them here, up to 64 KB</span>
+      <input id="picker" type="file" multiple hidden>
+    </div>
+    <div id="status" role="status" hidden></div>
+    <div id="trouble" role="alert" hidden></div>
+    <div id="done" hidden>
+      <strong id="done-title"></strong>
+      <label for="done-link">Anyone with this link can open it</label>
+      <div class="join"><input id="done-link" readonly><button id="done-copy" type="button">Copy link</button></div>
+    </div>
+
     <form id="form" autocomplete="off">
-      <label for="link">SFS link</label>
-      <textarea id="link" rows="3" spellcheck="false" placeholder="sfs2:…"></textarea>
+      <label for="link">Got a link?</label>
+      <div class="join"><input id="link" spellcheck="false" placeholder="sfs2:…"><button id="go" class="quiet">Open</button></div>
       <details id="parts">
-        <summary>I have a contract, a file id and a key</summary>
+        <summary>Use a contract, file id and key</summary>
         <label for="contract">Contract</label>
         <input id="contract" spellcheck="false" placeholder="C…">
         <label for="fileid">File id</label>
@@ -37,16 +50,22 @@
         <label for="filekey">Key</label>
         <input id="filekey" type="password" autocomplete="off" spellcheck="false" placeholder="64 characters">
       </details>
-      <div class="row" id="where">
-        <div><label for="network">Network</label><select id="network"></select></div>
-        <div><label for="rpc">Stellar server</label><input id="rpc" spellcheck="false" inputmode="url"></div>
-      </div>
-      <p id="trouble" role="alert" hidden></p>
-      <button id="go">Open</button>
+      <details id="where">
+        <summary>Network: <span id="network-name"></span></summary>
+        <label for="network">Network</label>
+        <select id="network"></select>
+        <label for="rpc">Stellar server</label>
+        <input id="rpc" spellcheck="false" inputmode="url">
+      </details>
     </form>
   </section>
-  <section class="wall" aria-hidden="true">
-    <div id="lockers"></div>
+  <section class="wall" aria-label="My files">
+    <div id="mine" hidden>
+      <h2>My files</h2>
+      <p id="mine-note"></p>
+      <button id="save-list" type="button" hidden>Save list to wallet</button>
+    </div>
+    <ul id="lockers"></ul>
   </section>
 </main>
 
@@ -63,7 +82,9 @@
         <button role="tab" id="tab-noise" data-tab="noise">What the network sees</button>
       </div>
       <label class="switch" id="online-box"><input type="checkbox" id="online"> Internet for this page</label>
-      <button id="save" class="quiet">Download</button>
+      <button id="copy" class="quiet" type="button" hidden>Copy link</button>
+      <button id="save" class="quiet" type="button">Download</button>
+      <button id="back" type="button">Close</button>
     </div>
     <div id="leave" hidden></div>
     <div id="screen"></div>
@@ -72,6 +93,7 @@
 
 <script>
 /*READER*/
+/*WALLET*/
 /*FRAME*/
 /*APP*/
 </script>

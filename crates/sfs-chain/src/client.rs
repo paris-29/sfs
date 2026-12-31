@@ -13,7 +13,7 @@ use stellar_xdr::{
     AccountId, ConfigSettingEntry, ConfigSettingId, DecoratedSignature, Hash, LedgerEntryData,
     LedgerKey, LedgerKeyConfigSetting, OperationBody, Preconditions, PublicKey, ScAddress, ScVal,
     Signature, SignatureHint, TimeBounds, TimePoint, Transaction, TransactionEnvelope,
-    TransactionExt, TransactionResultResult, TransactionV1Envelope, Uint256, VecM,
+    TransactionResultResult, TransactionV1Envelope, Uint256, VecM,
 };
 
 /// How long a submitted transaction may still be included. After this it has
@@ -466,7 +466,7 @@ fn result_of(sim: &SimulateTransactionResponse) -> Result<ScVal> {
 }
 
 fn resource_fee(sim: &SimulateTransactionResponse) -> u64 {
-    sim.min_resource_fee + sim.min_resource_fee / 10
+    ledger::with_margin(sim.min_resource_fee)
 }
 
 /// Fills in the resources, fee and authorisations that simulation worked out.
@@ -475,15 +475,12 @@ fn apply_simulation(
     sim: &SimulateTransactionResponse,
     inclusion_fee: u32,
 ) -> Result<()> {
-    let mut data = sim.transaction_data()?;
-    // State can move between simulation and inclusion. Unused budget in these
-    // two is cheap next to a failed transaction.
-    data.resources.instructions += data.resources.instructions / 20 + 200_000;
-    let resource_fee = resource_fee(sim);
-    data.resource_fee = resource_fee as i64;
-    tx.fee = u32::try_from(resource_fee + u64::from(inclusion_fee))
-        .map_err(|_| Error::Rejected("the fee is out of range".into()))?;
-    tx.ext = TransactionExt::V1(data);
+    ledger::fill(
+        tx,
+        sim.transaction_data()?,
+        sim.min_resource_fee,
+        inclusion_fee,
+    )?;
 
     let auth = sim
         .results()?
