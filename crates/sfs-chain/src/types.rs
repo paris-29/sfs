@@ -2,7 +2,7 @@
 
 use crate::{
     Address, Result,
-    val::{self, FromVal, field, unexpected},
+    val::{FromVal, field, has_field, unexpected},
 };
 use stellar_xdr::ScVal;
 
@@ -23,6 +23,10 @@ pub struct Provider {
     pub price: i128,
     pub capacity: u64,
     pub used: u64,
+    /// Deals kept to the end.
+    pub kept: u32,
+    /// Deals that failed.
+    pub failed: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -100,7 +104,9 @@ pub struct Head {
 }
 
 impl Offer {
+    #[cfg(feature = "client")]
     pub(crate) fn to_val(&self) -> Result<ScVal> {
+        use crate::val;
         let t = &self.terms;
         let terms = val::map(vec![
             ("root", val::bytes(t.root.to_vec())?),
@@ -131,12 +137,33 @@ macro_rules! from_struct {
 
 from_struct! {
     Config { token, genesis, epoch_ledgers, samples }
-    Provider { endpoint, base, price, capacity, used }
     ProviderInfo { address, provider }
     Terms { root, size, epochs, price, collateral, max_missed, accept_by }
     Deal { client, provider, terms, status, start, proven, proven_through, paid, missed }
     Beacon { epoch }
     Head { version, data }
+}
+
+impl FromVal for Provider {
+    fn from_val(v: &ScVal) -> Result<Self> {
+        // The first deployment did not count.
+        let count = |name| {
+            if has_field(v, name) {
+                field(v, name)
+            } else {
+                Ok(0)
+            }
+        };
+        Ok(Provider {
+            endpoint: field(v, "endpoint")?,
+            base: field(v, "base")?,
+            price: field(v, "price")?,
+            capacity: field(v, "capacity")?,
+            used: field(v, "used")?,
+            kept: count("kept")?,
+            failed: count("failed")?,
+        })
+    }
 }
 
 impl FromVal for Status {
@@ -162,6 +189,7 @@ macro_rules! contract_errors {
 
         impl ContractError {
             /// Looks for a contract error code in the host's error text.
+            #[cfg_attr(not(feature = "client"), allow(dead_code))]
             pub(crate) fn find(text: &str) -> Option<Self> {
                 let (_, rest) = text.split_once("Error(Contract, #")?;
                 match rest.split_once(')')?.0.parse::<u32>().ok()? {
@@ -193,6 +221,9 @@ contract_errors! {
     17 TooLarge "the value is too large"
     18 Overflow "the terms are out of range"
     19 IdTaken "the deal id is already in use"
+    101 EmptyPart "there is nothing to store"
+    102 PartTooLarge "the part does not fit into a ledger entry"
+    103 PartNotFound "this was never stored on the ledger"
 }
 
 #[cfg(test)]
@@ -208,6 +239,8 @@ mod tests {
                 price,
                 capacity: 0,
                 used: 0,
+                kept: 0,
+                failed: 0,
             }
             .quote(size)
         };

@@ -6,21 +6,65 @@
 //! The index holds every object key. It is only ever stored encrypted, except
 //! for the owner's local copy.
 
-use crate::{Error, Result, codec::Layout, keys::ObjectKey};
+use crate::{Error, Result, codec::Layout, keys::ObjectKey, merkle::Hash};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 
-/// Everything needed to fetch and decrypt an object. Shard roots, sizes and
-/// providers are not repeated here: the deals on chain are the source of truth.
+/// Everything needed to fetch and decrypt an object.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Object {
     pub key: ObjectKey,
     pub len: u64,
-    pub layout: Layout,
-    /// Deal of each shard, by position.
-    pub deals: Vec<u64>,
+    pub home: Home,
+}
+
+/// Where an object is kept.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Home {
+    /// Shards on storage nodes. Shard roots, sizes and providers are not
+    /// repeated here: the deals on chain are the source of truth.
+    Nodes {
+        layout: Layout,
+        /// Deal of each shard, by position.
+        deals: Vec<u64>,
+    },
+    /// The whole object on the ledger, see [`crate::capsule`].
+    Ledger {
+        /// The contract that holds it.
+        contract: Hash,
+        id: Hash,
+    },
+}
+
+/// Objects as version 1 wrote them, when nodes were the only option.
+#[derive(Deserialize)]
+struct ObjectV1 {
+    key: ObjectKey,
+    len: u64,
+    layout: Layout,
+    deals: Vec<u64>,
+}
+
+impl From<ObjectV1> for Object {
+    fn from(o: ObjectV1) -> Self {
+        Self {
+            key: o.key,
+            len: o.len,
+            home: Home::Nodes {
+                layout: o.layout,
+                deals: o.deals,
+            },
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct IndexV1 {
+    next_object: u64,
+    objects: BTreeMap<u64, ObjectV1>,
+    files: BTreeMap<String, File>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,9 +136,9 @@ impl Index {
         gone.len()
     }
 
-    /// Packs the files at or below `path` into a self-contained link. Whoever
-    /// has it can read them, and there is no way to take that back.
-    pub fn share(&self, path: &str) -> Result<Vec<u8>> {
+    /// The objects behind the files at or below `path`, for a link. Whoever has
+    /// it can read them, and there is no way to take that back.
+    pub fn share(&self, path: &str) -> Result<Vec<(Object, Vec<(String, File)>)>> {
         let path = path.trim_matches('/');
         // Do not give away where the owner keeps the files.
         let strip = path.rfind('/').map_or(0, |i| i + 1);
@@ -111,30 +155,33 @@ impl Index {
             if self.files.values().filter(|f| f.object == id).count() != files.len() {
                 return Err(Error::SharedObject);
             }
-            shared.push((&self.objects[&id], files));
+            shared.push((self.objects[&id].clone(), files));
         }
         if shared.is_empty() {
             return Err(Error::Path(path.to_owned()));
         }
-        let mut out = vec![VERSION];
-        out.extend(postcard::to_stdvec(&shared).expect("this is plain data"));
-        Ok(out)
+        Ok(shared)
     }
 
-    /// Opens a link made by [`Index::share`].
-    pub fn from_share(bytes: &[u8]) -> Result<Self> {
-        let shared: Vec<(Object, Vec<(String, File)>)> = match bytes.split_first() {
-            Some((&VERSION, rest)) => {
-                postcard::from_bytes(rest).map_err(|e| Error::Index(e.to_string()))?
-            }
-            _ => return Err(Error::Index("unknown link format".into())),
-        };
+    /// The reverse of [`Index::share`].
+    pub fn from_shared(shared: Vec<(Object, Vec<(String, File)>)>) -> Result<Self> {
         let mut index = Index::default();
         for (object, files) in shared {
             index.insert(object, files)?;
         }
         index.check()?;
         Ok(index)
+    }
+
+    /// Reads the payload of a link made by version 1.
+    pub fn from_share_v1(bytes: &[u8]) -> Result<Self> {
+        let shared: Vec<(ObjectV1, Vec<(String, File)>)> = match bytes.split_first() {
+            Some((1, rest)) => {
+                postcard::from_bytes(rest).map_err(|e| Error::Index(e.to_string()))?
+            }
+            _ => return Err(Error::Index("unknown link format".into())),
+        };
+        Self::from_shared(shared.into_iter().map(|(o, f)| (o.into(), f)).collect())
     }
 
     fn prune(&mut self) {
@@ -147,14 +194,29 @@ impl Index {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        let index: Index =
-            serde_json::from_slice(bytes).map_err(|e| Error::Index(e.to_string()))?;
-        if index.version != VERSION {
-            return Err(Error::Index(format!(
-                "version {} is not supported",
-                index.version
-            )));
+        #[derive(Deserialize)]
+        struct Version {
+            version: u8,
         }
+        let damaged = |e: serde_json::Error| Error::Index(e.to_string());
+        let Version { version } = serde_json::from_slice(bytes).map_err(damaged)?;
+        let index = match version {
+            1 => {
+                let old: IndexV1 = serde_json::from_slice(bytes).map_err(damaged)?;
+                Index {
+                    version: VERSION,
+                    next_object: old.next_object,
+                    objects: old
+                        .objects
+                        .into_iter()
+                        .map(|(i, o)| (i, o.into()))
+                        .collect(),
+                    files: old.files,
+                }
+            }
+            VERSION => serde_json::from_slice(bytes).map_err(damaged)?,
+            v => return Err(Error::Index(format!("version {v} is not supported"))),
+        };
         index.check()?;
         Ok(index)
     }
@@ -192,10 +254,12 @@ impl Object {
     }
 
     pub fn from_head(bytes: &[u8]) -> Result<Self> {
+        let read = |e: postcard::Error| Error::Index(e.to_string());
         match bytes.split_first() {
-            Some((&VERSION, rest)) => {
-                postcard::from_bytes(rest).map_err(|e| Error::Index(e.to_string()))
-            }
+            Some((&VERSION, rest)) => postcard::from_bytes(rest).map_err(read),
+            Some((1, rest)) => postcard::from_bytes::<ObjectV1>(rest)
+                .map(Object::from)
+                .map_err(read),
             _ => Err(Error::Index("unknown pointer format".into())),
         }
     }
@@ -209,8 +273,10 @@ mod tests {
         Object {
             key: ObjectKey([3; 32]),
             len: 100,
-            layout: Layout { k: 1, n },
-            deals: (0..n as u64).map(|i| u64::MAX - i).collect(),
+            home: Home::Nodes {
+                layout: Layout { k: 1, n },
+                deals: (0..n as u64).map(|i| u64::MAX - i).collect(),
+            },
         }
     }
 
@@ -253,7 +319,7 @@ mod tests {
         };
         put(&mut ix, &["private/docs/a", "private/docs/b"]);
         put(&mut ix, &["private/c"]);
-        let shared = Index::from_share(&ix.share("private/docs").unwrap()).unwrap();
+        let shared = Index::from_shared(ix.share("private/docs").unwrap()).unwrap();
         let names: Vec<_> = shared.files.keys().collect();
         assert_eq!(names, ["docs/a", "docs/b"]);
         // The key of a's object would also open b.
@@ -262,8 +328,8 @@ mod tests {
             Err(Error::SharedObject)
         ));
         assert!(ix.share("nope").is_err());
-        assert!(Index::from_share(&[]).is_err());
-        assert!(Index::from_share(&[VERSION, 9]).is_err());
+        assert!(Index::from_share_v1(&[]).is_err());
+        assert!(Index::from_share_v1(&[1, 9]).is_err());
     }
 
     #[test]
@@ -299,5 +365,36 @@ mod tests {
         assert_eq!(Object::from_head(&head).unwrap(), o);
         assert!(Object::from_head(&[]).is_err());
         assert!(Object::from_head(&[2, 0]).is_err());
+        assert!(Object::from_head(&[9, 0]).is_err());
+    }
+
+    /// Accounts that published before there was a choice must still recover.
+    #[test]
+    fn version_1_is_still_read() {
+        let key = serde_json::to_string(&ObjectKey([3; 32])).unwrap();
+        let json = format!(
+            r#"{{"version":1,"next_object":5,"objects":{{"4":{{"key":{key},"len":100,
+            "layout":{{"k":1,"n":2}},"deals":[18446744073709551615,18446744073709551614]}}}},
+            "files":{{"a":{{"object":4,"offset":10,"len":20,"executable":false}}}}}}"#
+        );
+        let index = Index::from_bytes(json.as_bytes()).unwrap();
+        assert_eq!(index.objects[&4], object(2));
+        assert_eq!(index.version, VERSION);
+        assert_eq!(Index::from_bytes(&index.to_bytes()).unwrap(), index);
+
+        #[derive(Serialize)]
+        struct Old(ObjectKey, u64, Layout, Vec<u64>);
+        let old = Old(
+            ObjectKey([3; 32]),
+            100,
+            Layout { k: 1, n: 2 },
+            vec![u64::MAX, u64::MAX - 1],
+        );
+        let head = [vec![1], postcard::to_stdvec(&old).unwrap()].concat();
+        assert_eq!(Object::from_head(&head).unwrap(), object(2));
+        let share = vec![(old, vec![("a".to_string(), file())])];
+        let share = [vec![1], postcard::to_stdvec(&share).unwrap()].concat();
+        let index = Index::from_share_v1(&share).unwrap();
+        assert_eq!(index.objects[&0], object(2));
     }
 }

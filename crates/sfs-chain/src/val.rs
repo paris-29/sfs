@@ -43,6 +43,12 @@ pub fn field<T: FromVal>(v: &ScVal, name: &str) -> Result<T> {
     }
 }
 
+pub fn has_field(v: &ScVal, name: &str) -> bool {
+    matches!(v, ScVal::Map(Some(map)) if map
+        .iter()
+        .any(|e| matches!(&e.key, ScVal::Symbol(s) if s.0.as_slice() == name.as_bytes())))
+}
+
 pub fn unexpected(wanted: &str, got: &ScVal) -> Error {
     Error::Decode(format!("expected {wanted}, got {}", got.name()))
 }

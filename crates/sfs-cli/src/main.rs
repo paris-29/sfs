@@ -1,5 +1,6 @@
 //! Command line client for SFS.
 
+mod choose;
 mod commands;
 mod pack;
 mod state;
@@ -31,6 +32,16 @@ enum Command {
     Account,
     /// List storage providers that are online
     Providers,
+    /// Show or change the providers you trust, for `--on mine`
+    Trust {
+        /// Stellar address of a provider
+        address: Option<String>,
+        /// Take it off the list
+        #[arg(long, requires = "address")]
+        remove: bool,
+    },
+    /// Show what storing files would cost in each place, without storing them
+    Quote(Put),
     /// Store files and directories
     Put(Put),
     /// List stored files
@@ -80,7 +91,7 @@ enum Command {
         #[arg(long)]
         force: bool,
         #[command(flatten)]
-        layout: LayoutArgs,
+        place: PlaceArgs,
         #[command(flatten)]
         terms: Terms,
     },
@@ -89,6 +100,23 @@ enum Command {
         /// Discard local changes
         #[arg(long)]
         force: bool,
+    },
+    /// Keep looking after your files: repair, renew, push and reclaim, again and
+    /// again
+    Tend {
+        /// Minutes between rounds
+        #[arg(long, default_value_t = 60)]
+        every: u64,
+        /// Do one round and stop
+        #[arg(long)]
+        once: bool,
+        /// Renew what ends within this many epochs
+        #[arg(long, default_value_t = 3)]
+        within: u32,
+        #[command(flatten)]
+        place: PlaceArgs,
+        #[command(flatten)]
+        terms: Terms,
     },
     /// Close deals that failed, ended or led nowhere, and collect refunds
     Reclaim,
@@ -101,6 +129,9 @@ pub struct Init {
     /// SFS contract id (C...)
     #[arg(long, env = "SFS_CONTRACT")]
     contract: String,
+    /// Id of the contract for files on chain (C...)
+    #[arg(long, env = "SFS_SHELF")]
+    shelf: Option<String>,
     #[arg(
         long,
         env = "SFS_RPC",
@@ -126,19 +157,25 @@ pub struct Put {
     #[arg(long, default_value = "")]
     to: String,
     #[command(flatten)]
-    layout: LayoutArgs,
+    place: PlaceArgs,
     #[command(flatten)]
     terms: Terms,
 }
 
-#[derive(Args, Clone, Copy)]
-pub struct LayoutArgs {
-    /// Shards needed to restore the data
-    #[arg(long, default_value_t = 2)]
-    data: u8,
-    /// Shards that may be lost
-    #[arg(long, default_value_t = 2)]
-    parity: u8,
+#[derive(Args)]
+pub struct PlaceArgs {
+    /// Where to keep it
+    #[arg(long, value_enum, default_value_t = choose::On::Auto)]
+    on: choose::On,
+    /// Most to pay for keeping it on chain, in XLM
+    #[arg(long, default_value = "5")]
+    max_cost: String,
+    /// Shards needed to restore the data [default: 2]
+    #[arg(long)]
+    data: Option<u8>,
+    /// Shards that may be lost [default: 2]
+    #[arg(long)]
+    parity: Option<u8>,
 }
 
 #[derive(Args)]
@@ -171,12 +208,35 @@ async fn main() -> Result<()> {
     if let Command::Init(args) = cli.command {
         return commands::init(&home, args);
     }
+    if let Command::Tend {
+        every,
+        once,
+        within,
+        place,
+        terms,
+    } = cli.command
+    {
+        loop {
+            // Opened anew each time, so that other commands can run in between.
+            match state::State::open(home.clone()) {
+                Ok(mut state) => commands::tend(&mut state, within, &place, &terms).await,
+                Err(e) if once => return Err(e),
+                Err(e) => eprintln!("{e:#}"),
+            }
+            if once {
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(every.max(1) * 60)).await;
+        }
+    }
     let mut state = state::State::open(home)?;
     let s = &mut state;
     match cli.command {
-        Command::Init(_) => unreachable!("handled above"),
+        Command::Init(_) | Command::Tend { .. } => unreachable!("handled above"),
         Command::Account => commands::account(s).await,
         Command::Providers => commands::providers(s).await,
+        Command::Trust { address, remove } => commands::trust(s, address, remove).await,
+        Command::Quote(args) => commands::quote(s, args).await,
         Command::Put(args) => commands::put(s, args).await,
         Command::Ls { path } => commands::ls(s, &path),
         Command::Get { path, dest, force } => commands::get(s, &path, &dest, force).await,
@@ -184,13 +244,13 @@ async fn main() -> Result<()> {
         Command::Fetch { link, dest, force } => commands::fetch(s, &link, &dest, force).await,
         Command::Rm { path } => commands::rm(s, &path),
         Command::Status => commands::status(s).await,
-        Command::Repair(terms) => commands::repair(s, terms).await,
-        Command::Renew { within, terms } => commands::renew(s, within, terms).await,
+        Command::Repair(terms) => commands::repair(s, &terms).await,
+        Command::Renew { within, terms } => commands::renew(s, within, &terms).await,
         Command::Push {
             force,
-            layout,
+            place,
             terms,
-        } => commands::push(s, force, layout, terms).await,
+        } => commands::push(s, force, &place, &terms).await,
         Command::Pull { force } => commands::pull(s, force).await,
         Command::Reclaim => commands::reclaim(s).await,
         Command::Withdraw { amount } => commands::withdraw(s, &amount).await,

@@ -147,8 +147,9 @@ impl Sfs {
         }
         let key = Key::Provider(provider.clone());
         let store = env.storage().persistent();
-        let used = match store.get::<_, Provider>(&key) {
-            Some(old) => old.used,
+        // Whatever a provider changes about its listing, its record stays.
+        let (used, kept, failed) = match store.get::<_, Provider>(&key) {
+            Some(old) => (old.used, old.kept, old.failed),
             None => {
                 let n: u32 = env
                     .storage()
@@ -157,7 +158,7 @@ impl Sfs {
                     .unwrap_or(0);
                 put(&env, &Key::ProviderAt(n), &provider, u32::MAX);
                 env.storage().instance().set(&Key::ProviderCount, &(n + 1));
-                0
+                (0, 0, 0)
             }
         };
         put(
@@ -169,6 +170,8 @@ impl Sfs {
                 price,
                 capacity,
                 used,
+                kept,
+                failed,
             },
             u32::MAX,
         );
@@ -448,6 +451,11 @@ impl Sfs {
         if deal.status != Status::Active {
             let mut provider = get_provider(&env, &deal.provider)?;
             provider.used -= terms.size;
+            if deal.status == Status::Completed {
+                provider.kept = provider.kept.saturating_add(1);
+            } else {
+                provider.failed = provider.failed.saturating_add(1);
+            }
             put(
                 &env,
                 &Key::Provider(deal.provider.clone()),

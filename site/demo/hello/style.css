@@ -1,0 +1,8 @@
+:root{color-scheme:light}
+body{margin:0;font:18px/1.5 system-ui,sans-serif;background:#fff;color:#0f0f0f}
+main{max-width:34rem;margin:0 auto;padding:4rem 1.5rem}
+h1{font-size:2.2rem;line-height:1.1;letter-spacing:-.02em;margin:1.2rem 0 .8rem}
+button{font:inherit;font-weight:600;padding:.7rem 1.2rem;border:0;border-radius:.6rem;background:#fdda24;color:#0f0f0f;cursor:pointer}
+button:active{transform:translateY(1px)}
+.small{color:#555;font-size:.95rem}
+a{color:inherit}

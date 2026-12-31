@@ -1,24 +1,29 @@
 use crate::{
-    Init, LayoutArgs, Put, Terms,
+    Init, PlaceArgs, Put, Terms,
+    choose::{self, On, Quote},
     pack::{self, Packer},
     state::{self, Config, State},
     transfer::{self, Shard, Wishes},
 };
 use anyhow::{Context, Result, bail, ensure};
-use sfs_chain::{ContractError, Deal, Status, format_amount, parse_amount};
+use sfs_chain::{Address, ContractError, Deal, Status, contract_text, format_amount, parse_amount};
 use sfs_core::{
+    capsule::{self, Capsule},
     codec::{self, Layout},
-    index::{Index, Object},
+    index::{self, Home, Index, Object},
     keys::{HeadKey, ObjectKey},
+    link::{self, Item, Link, Parsed},
 };
 use std::{
     collections::{BTreeMap, HashSet},
     fs::File,
-    io::{BufWriter, Read, Seek},
+    io::{BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 
-const LINK: &str = "sfs1:";
+/// Larger objects are not read into memory just to find out that the ledger is
+/// too expensive for them. Their price is worked out from the size.
+const SMALL: u64 = 4 << 20;
 
 impl Terms {
     fn wishes(&self) -> Result<Wishes> {
@@ -28,19 +33,9 @@ impl Terms {
             max_price: self.max_price.as_deref().map(parse_amount).transpose()?,
             collateral_percent: self.collateral_percent,
             max_missed: self.max_missed,
+            only: None,
+            spare: 0,
         })
-    }
-}
-
-impl LayoutArgs {
-    fn layout(self) -> Result<Layout> {
-        let n = self
-            .data
-            .checked_add(self.parity)
-            .context("too many shards")?;
-        // Beyond this the pointer to the index would not fit on chain.
-        ensure!(n <= 80, "at most 80 shards are supported");
-        Ok(Layout::new(self.data, n)?)
     }
 }
 
@@ -54,6 +49,8 @@ pub fn init(home: &Path, args: Init) -> Result<()> {
         rpc: args.rpc,
         passphrase: args.passphrase,
         contract: args.contract,
+        shelf: args.shelf,
+        trusted: Vec::new(),
     };
     let account = state::init(home, &config, secret.as_deref())?;
     println!("address  {}", account.address());
@@ -86,21 +83,177 @@ pub async fn providers(state: &State) -> Result<()> {
     }
     for h in hosts {
         println!(
-            "{}  {} per shard + {} per MiB, per epoch  {} MiB free  {}",
+            "{}  {} per shard + {} per MiB, per epoch  {} MiB free  {} kept, {} failed  {}",
             h.address,
             format_amount(h.listing.base),
             format_amount(h.listing.price),
             h.free() >> 20,
+            h.listing.kept,
+            h.listing.failed,
             h.listing.endpoint
         );
     }
     Ok(())
 }
 
-/// Encrypts, splits and uploads `input`.
+/// Shows or changes the list of providers for `--on mine`.
+pub async fn trust(state: &mut State, address: Option<String>, remove: bool) -> Result<()> {
+    if let Some(text) = address {
+        let address: Address = text.parse()?;
+        let text = address.to_string();
+        state.config.trusted.retain(|t| *t != text);
+        if !remove {
+            // Catches typos.
+            state.chain.provider(&address).await?;
+            state.config.trusted.push(text);
+        }
+        state.save_config()?;
+    }
+    for address in &state.config.trusted {
+        println!("{address}");
+    }
+    Ok(())
+}
+
+/// Files about to be stored, or the index.
+struct Parcel<'a> {
+    input: &'a mut dyn ReadSeek,
+    len: u64,
+    files: Vec<(String, index::File)>,
+}
+
+trait ReadSeek: Read + Seek + Send {}
+impl<T: Read + Seek + Send> ReadSeek for T {}
+
+/// How an object is going to be stored.
+struct Choice {
+    on: On,
+    cost: i128,
+    layout: Layout,
+    wishes: Wishes,
+    /// Ready to go, if it is small.
+    capsule: Option<(ObjectKey, Capsule)>,
+}
+
+/// Asks what the options cost and picks one: the one that was asked for, or else
+/// the cheapest.
+async fn decide(
+    state: &State,
+    parcel: &mut Parcel<'_>,
+    place: &PlaceArgs,
+    terms: &Terms,
+) -> Result<(Choice, Vec<Quote>)> {
+    let wishes = terms.wishes()?;
+    let trusted = state.trusted()?;
+    let wanted = |on| place.on == On::Auto || place.on == on;
+    let mut quotes = Vec::new();
+
+    let mut capsule = None;
+    if wanted(On::Chain) {
+        let mut size = parcel.len as usize;
+        if parcel.len <= SMALL {
+            let mut data = Vec::new();
+            parcel.input.rewind()?;
+            parcel.input.read_to_end(&mut data)?;
+            let key = ObjectKey::random();
+            let sealed = capsule::seal(&parcel.files, &data, &key)?;
+            size = match &sealed.parts[..] {
+                [whole] => whole.len() - 1,
+                [pieces @ .., _] => pieces.iter().map(Vec::len).sum(),
+                [] => unreachable!("there is always a root"),
+            };
+            capsule = Some((key, sealed));
+        }
+        let ledgers = choose::ledgers(state, wishes.epochs).await?;
+        quotes.push(choose::on_chain(state, size, ledgers).await);
+    }
+    let split = (place.data, place.parity);
+    let plan = |on| -> Result<(Layout, Wishes)> {
+        let (layout, only) = choose::plan_for(on, split, &trusted)?;
+        let spare = (layout.n - layout.k).into();
+        let wishes = Wishes {
+            only,
+            spare,
+            ..wishes.clone()
+        };
+        Ok((layout, wishes))
+    };
+    for on in [On::Public, On::Mine] {
+        // Without a list there is nothing to compare.
+        if !wanted(on) || (on == On::Mine && place.on == On::Auto && trusted.is_empty()) {
+            continue;
+        }
+        quotes.push(match plan(on) {
+            Ok((layout, wishes)) => choose::on_nodes(state, on, parcel.len, layout, &wishes).await,
+            Err(e) => Quote {
+                on,
+                cost: Err(e),
+                note: String::new(),
+            },
+        });
+    }
+
+    let Some(best) = choose::suggest(&quotes) else {
+        choose::print(&quotes, None);
+        bail!("there is nowhere to store this");
+    };
+    let (on, cost) = (
+        best.on,
+        *best.cost.as_ref().expect("suggestions have a price"),
+    );
+    let (layout, wishes) = match on {
+        On::Chain => (Layout { k: 1, n: 1 }, wishes),
+        on => plan(on)?,
+    };
+    let choice = Choice {
+        on,
+        cost,
+        layout,
+        wishes,
+        capsule,
+    };
+    Ok((choice, quotes))
+}
+
+/// Encrypts and stores a parcel.
 async fn store(
     state: &mut State,
-    input: &mut impl Read,
+    parcel: &mut Parcel<'_>,
+    place: &PlaceArgs,
+    terms: &Terms,
+) -> Result<Object> {
+    let (choice, quotes) = decide(state, parcel, place, terms).await?;
+    if place.on == On::Auto {
+        choose::print(&quotes, Some(choice.on));
+    }
+    if choice.on != On::Chain {
+        return store_on_nodes(state, parcel, choice.layout, choice.wishes).await;
+    }
+    // Shards have a price per epoch to agree to. This is the same for rent, as a
+    // slip here could be expensive.
+    let limit = parse_amount(&place.max_cost)?;
+    ensure!(
+        choice.cost <= limit,
+        "keeping this on chain costs about {} XLM. Repeat with --max-cost {} if you want that",
+        format_amount(choice.cost),
+        choice.cost.div_euclid(10_000_000) + 1
+    );
+    let (key, capsule) = choice
+        .capsule
+        .context("this is too large for the ledger, try --on public")?;
+    let contract = state.shelf()?;
+    let ledgers = choose::ledgers(state, choice.wishes.epochs).await?;
+    let id = transfer::store_capsule(state, contract, capsule, ledgers).await?;
+    Ok(Object {
+        key,
+        len: parcel.len,
+        home: Home::Ledger { contract, id },
+    })
+}
+
+async fn store_on_nodes(
+    state: &mut State,
+    parcel: &mut Parcel<'_>,
     layout: Layout,
     wishes: Wishes,
 ) -> Result<Object> {
@@ -109,42 +262,107 @@ async fn store(
         .map(|i| dir.path().join(format!("out-{i}")))
         .collect();
     let key = ObjectKey::random();
+    parcel.input.rewind()?;
     let encoded = tokio::task::block_in_place(|| {
         let mut outputs = files
             .iter()
             .map(|f| Ok(BufWriter::new(File::create(f)?)))
             .collect::<Result<Vec<_>>>()?;
-        Ok::<_, anyhow::Error>(codec::encode(input, &key, layout, &mut outputs)?)
+        Ok::<_, anyhow::Error>(codec::encode(
+            &mut parcel.input,
+            &key,
+            layout,
+            &mut outputs,
+        )?)
     })?;
     let shards: Vec<Shard> = files
         .into_iter()
         .zip(encoded.shards)
         .map(|(file, info)| Shard { file, info })
         .collect();
-    let deals = transfer::place(state, &shards, wishes, &HashSet::new()).await?;
+    let deals = transfer::place(state, &shards, &wishes, &HashSet::new()).await?;
     Ok(Object {
         key,
         len: encoded.len,
-        layout,
-        deals,
+        home: Home::Nodes { layout, deals },
     })
 }
 
-pub async fn put(state: &mut State, args: Put) -> Result<()> {
-    let layout = args.layout.layout()?;
-    let wishes = args.terms.wishes()?;
+/// Packs local files into one temporary file, so that it can be read twice: once
+/// to find out what it costs and once to store it.
+fn pack_up(state: &State, args: &Put) -> Result<(tempfile::TempDir, File, Packer)> {
     let inputs = pack::collect(&args.files, &args.to)?;
     ensure!(!inputs.is_empty(), "there are no files to store");
+    let dir = state.workdir()?;
     let mut packer = Packer::new(inputs);
-    let object = store(state, &mut packer, layout, wishes).await?;
-    let (count, len) = (packer.entries.len(), object.len);
+    let mut packed = tempfile::tempfile_in(dir.path())?;
+    tokio::task::block_in_place(|| std::io::copy(&mut packer, &mut packed))?;
+    Ok((dir, packed, packer))
+}
+
+/// The table for inside a capsule. Whoever gets a link sees it, so it does not say
+/// where the owner keeps the files.
+fn public_names(files: &[(String, index::File)], prefix: &str) -> Vec<(String, index::File)> {
+    let prefix = prefix.trim_matches('/');
+    files
+        .iter()
+        .map(|(path, file)| {
+            let name = path
+                .strip_prefix(prefix)
+                .map_or(path.as_str(), |rest| rest.trim_start_matches('/'));
+            (name.to_owned(), file.clone())
+        })
+        .collect()
+}
+
+pub async fn quote(state: &State, args: Put) -> Result<()> {
+    let (_dir, mut packed, packer) = pack_up(state, &args)?;
+    let len = packed.seek(SeekFrom::End(0))?;
+    let mut parcel = Parcel {
+        input: &mut packed,
+        len,
+        files: public_names(&packer.entries, &args.to),
+    };
+    let (choice, quotes) = decide(state, &mut parcel, &args.place, &args.terms).await?;
+    let ledgers = choose::ledgers(state, args.terms.epochs).await?;
+    print!("{} files, {len} bytes", packer.entries.len());
+    if let Some((_, capsule)) = &choice.capsule {
+        print!(", {} on chain", capsule.size());
+    }
+    println!(
+        ", for {} epochs (about {} days)",
+        args.terms.epochs,
+        choose::days(ledgers)
+    );
+    choose::print(&quotes, Some(choice.on));
+    Ok(())
+}
+
+pub async fn put(state: &mut State, args: Put) -> Result<()> {
+    let (_dir, mut packed, packer) = pack_up(state, &args)?;
+    let len = packed.seek(SeekFrom::End(0))?;
+    let mut parcel = Parcel {
+        input: &mut packed,
+        len,
+        files: public_names(&packer.entries, &args.to),
+    };
+    let object = store(state, &mut parcel, &args.place, &args.terms).await?;
+    let count = packer.entries.len();
+    let home = object.home.clone();
     state.index.insert(object, packer.entries)?;
     state.dirty = true;
     state.save()?;
-    println!(
-        "stored {count} files ({len} bytes) in {} shards, any {} of which are enough",
-        layout.n, layout.k
-    );
+    match home {
+        Home::Nodes { layout, .. } => println!(
+            "stored {count} files ({len} bytes) in {} shards, any {} of which are enough",
+            layout.n, layout.k
+        ),
+        Home::Ledger { contract, id } => println!(
+            "stored {count} files ({len} bytes) on chain\n  contract {}\n  file     {}",
+            contract_text(&contract),
+            hex::encode(id)
+        ),
+    }
     println!("run `sfs push` to back up the file index");
     Ok(())
 }
@@ -161,18 +379,60 @@ pub async fn get(state: &State, path: &str, dest: &Path, force: bool) -> Result<
 }
 
 pub fn share(state: &State, path: &str) -> Result<()> {
-    println!("{LINK}{}", hex::encode(state.index.share(path)?));
-    eprintln!("anyone with this link can read these files until their deals end");
+    let link = Link::new(
+        link::network(&state.config.passphrase),
+        state.chain.contract(),
+        state.index.share(path)?,
+    );
+    println!("{link}");
+    for item in &link.items {
+        if let Item::Ledger { contract, id, key } = item {
+            eprintln!("\ncontract  {}", contract_text(contract));
+            eprintln!("file      {}", hex::encode(id));
+            eprintln!("key       {}", hex::encode(key.0));
+        }
+    }
+    eprintln!("\nanyone with this link can read these files, for as long as they are stored");
     Ok(())
 }
 
 pub async fn fetch(state: &State, link: &str, dest: &Path, force: bool) -> Result<()> {
-    let bytes = link
-        .trim()
-        .strip_prefix(LINK)
-        .and_then(|text| hex::decode(text).ok())
-        .context("this is not an SFS link")?;
-    restore(state, &Index::from_share(&bytes)?, "", dest, force).await
+    let link = match Link::parse(link)? {
+        Parsed::Link(link) => link,
+        Parsed::V1(index) => return restore(state, &index, "", dest, force).await,
+    };
+    ensure!(
+        link.network == link::network(&state.config.passphrase),
+        "this link is for another Stellar network"
+    );
+    for item in link.items {
+        match item {
+            Item::Ledger { contract, id, key } => {
+                let contents = transfer::fetch_capsule(state, contract, &id, &key).await?;
+                let names = contents.files.iter().map(|(p, f)| (p.as_str(), f));
+                let files = pack::plan(names, "", dest, force)?;
+                let dir = state.workdir()?;
+                let mut object = tempfile::tempfile_in(dir.path())?;
+                object.write_all(&contents.data)?;
+                pack::unpack(&mut object, &files)?;
+                println!("restored {} files", files.len());
+            }
+            Item::Nodes {
+                contract,
+                object,
+                files,
+            } => {
+                ensure!(
+                    contract == state.chain.contract(),
+                    "this link is for the contract {}",
+                    contract_text(&contract)
+                );
+                let index = Index::from_shared(vec![(object, files)])?;
+                restore(state, &index, "", dest, force).await?;
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn restore(state: &State, index: &Index, path: &str, dest: &Path, force: bool) -> Result<()> {
@@ -211,10 +471,10 @@ struct Health {
 
 /// Looks at each shard of an object. A shard is good while its deal is running
 /// and the provider hands it out.
-async fn inspect(state: &State, object: &Object) -> Result<Vec<Health>> {
+async fn inspect(state: &State, deals: &[u64]) -> Result<Vec<Health>> {
     let http = &transfer::http()?;
     let epoch = state.chain.epoch().await?;
-    let checks = object.deals.iter().map(|id| async move {
+    let checks = deals.iter().map(|id| async move {
         let deal = state.chain.deal(*id).await?;
         let good = deal.status == Status::Active
             && epoch < deal.end()
@@ -246,9 +506,21 @@ pub async fn status(state: &State) -> Result<()> {
 }
 
 async fn report(state: &State, name: &str, object: &Object, remedy: &str) -> Result<()> {
-    let shards = inspect(state, object).await?;
+    let (layout, deals) = match &object.home {
+        Home::Nodes { layout, deals } => (layout, deals),
+        Home::Ledger { contract, id } => {
+            let left = transfer::capsule_left(state, *contract, id).await?;
+            let verdict = match left {
+                Some(left) => format!("rent is paid for {} more days", choose::days(left)),
+                None => "ASLEEP, its rent has run out. `sfs renew` wakes it".into(),
+            };
+            println!("\n{name}\n  on chain: {verdict}");
+            return Ok(());
+        }
+    };
+    let shards = inspect(state, deals).await?;
     let good = shards.iter().filter(|s| s.good).count();
-    let need = object.layout.k as usize;
+    let need = layout.k as usize;
     let verdict = match good {
         g if g == shards.len() => "healthy".into(),
         g if g >= need => format!("degraded, {remedy}"),
@@ -282,18 +554,33 @@ async fn published(state: &State) -> Result<Option<(u32, Object)>> {
     Ok(Some((head.version, Object::from_head(&opened)?)))
 }
 
-pub async fn repair(state: &mut State, terms: Terms) -> Result<()> {
-    let wishes = terms.wishes()?;
+/// Notes that shard `at` of an object now has a new deal.
+fn set_deal(index: &mut Index, object: u64, at: usize, deal: u64) {
+    let object = index.objects.get_mut(&object).expect("the object exists");
+    if let Home::Nodes { deals, .. } = &mut object.home {
+        deals[at] = deal;
+    }
+}
+
+pub async fn repair(state: &mut State, terms: &Terms) -> Result<()> {
     let mut repaired = 0;
     for id in state.index.objects.keys().copied().collect::<Vec<_>>() {
         let object = state.index.objects[&id].clone();
-        let shards = inspect(state, &object).await?;
+        // On the ledger, every validator has a copy. There is nothing to repair.
+        let Home::Nodes { layout, deals } = object.home else {
+            continue;
+        };
+        let wishes = Wishes {
+            spare: (layout.n - layout.k).into(),
+            ..terms.wishes()?
+        };
+        let shards = inspect(state, &deals).await?;
         let bad: Vec<usize> = (0..shards.len()).filter(|i| !shards[*i].good).collect();
         if bad.is_empty() {
             continue;
         }
         let dir = state.workdir()?;
-        let sources = transfer::fetch(state, &object, dir.path())
+        let sources = transfer::fetch(state, &deals, layout.k.into(), dir.path())
             .await
             .with_context(|| format!("cannot repair object {id}"))?;
         let files: Vec<PathBuf> = bad
@@ -306,12 +593,7 @@ pub async fn repair(state: &mut State, terms: Terms) -> Result<()> {
                 .zip(&files)
                 .map(|(i, f)| Ok((*i, BufWriter::new(File::create(f)?))))
                 .collect::<Result<Vec<_>>>()?;
-            Ok::<_, anyhow::Error>(codec::rebuild(
-                sources,
-                object.layout,
-                object.len,
-                &mut targets,
-            )?)
+            Ok::<_, anyhow::Error>(codec::rebuild(sources, layout, object.len, &mut targets)?)
         })?;
         for (i, info) in bad.iter().zip(&infos) {
             let expected = shards[*i].deal.terms.root;
@@ -324,10 +606,9 @@ pub async fn repair(state: &mut State, terms: Terms) -> Result<()> {
             .collect();
         // A provider with two shards of one object is a shared point of failure.
         let avoid = shards.iter().map(|s| s.deal.provider.clone()).collect();
-        let deals = transfer::place(state, &new, wishes, &avoid).await?;
-        let object = state.index.objects.get_mut(&id).expect("looked up above");
-        for (i, deal) in bad.iter().zip(&deals) {
-            object.deals[*i] = *deal;
+        let new = transfer::place(state, &new, &wishes, &avoid).await?;
+        for (i, deal) in bad.iter().zip(&new) {
+            set_deal(&mut state.index, id, *i, *deal);
         }
         state.dirty = true;
         state.save()?;
@@ -344,16 +625,30 @@ pub async fn repair(state: &mut State, terms: Terms) -> Result<()> {
     Ok(())
 }
 
-pub async fn renew(state: &mut State, within: u32, terms: Terms) -> Result<()> {
+pub async fn renew(state: &mut State, within: u32, terms: &Terms) -> Result<()> {
     let wishes = terms.wishes()?;
     let epoch = state.chain.epoch().await?;
     let mut renewed = 0;
     let mut refused = 0;
+    let mut kept = 0;
     for id in state.index.objects.keys().copied().collect::<Vec<_>>() {
         let object = state.index.objects[&id].clone();
+        let mine = match object.home {
+            Home::Nodes { deals, .. } => deals,
+            Home::Ledger { contract, id } => {
+                let soon = choose::ledgers(state, within).await?;
+                let left = transfer::capsule_left(state, contract, &id).await?;
+                if left.is_none_or(|left| left <= soon) {
+                    let ledgers = choose::ledgers(state, wishes.epochs).await?;
+                    transfer::keep_capsule(state, contract, &id, ledgers).await?;
+                    kept += 1;
+                }
+                continue;
+            }
+        };
         let mut positions = Vec::new();
         let mut deals = Vec::new();
-        for (i, deal) in object.deals.iter().enumerate() {
+        for (i, deal) in mine.iter().enumerate() {
             let deal = state.chain.deal(*deal).await?;
             if deal.status == Status::Active && deal.end() <= epoch.saturating_add(within) {
                 positions.push(i);
@@ -363,11 +658,10 @@ pub async fn renew(state: &mut State, within: u32, terms: Terms) -> Result<()> {
         if deals.is_empty() {
             continue;
         }
-        let new = transfer::extend(state, &deals, wishes).await?;
-        let object = state.index.objects.get_mut(&id).expect("looked up above");
+        let new = transfer::extend(state, &deals, &wishes).await?;
         for (i, deal) in positions.into_iter().zip(&new) {
             match deal {
-                Some(deal) => object.deals[i] = *deal,
+                Some(deal) => set_deal(&mut state.index, id, i, *deal),
                 None => refused += 1,
             }
         }
@@ -377,15 +671,16 @@ pub async fn renew(state: &mut State, within: u32, terms: Terms) -> Result<()> {
         state.save()?;
     }
     println!("renewed {renewed} deals");
+    if kept > 0 {
+        println!("paid rent for {kept} objects on chain");
+    }
     if refused > 0 {
         println!("{refused} providers did not renew, run `sfs repair` once those deals have ended");
     }
     Ok(())
 }
 
-pub async fn push(state: &mut State, force: bool, layout: LayoutArgs, terms: Terms) -> Result<()> {
-    let layout = layout.layout()?;
-    let wishes = terms.wishes()?;
+pub async fn push(state: &mut State, force: bool, place: &PlaceArgs, terms: &Terms) -> Result<()> {
     let me = state.chain.address();
     let version = state.chain.head(&me).await?.map_or(0, |h| h.version);
     if version != state.head_version && !force {
@@ -394,7 +689,18 @@ pub async fn push(state: &mut State, force: bool, layout: LayoutArgs, terms: Ter
         );
     }
     let bytes = state.index.to_bytes();
-    let object = store(state, &mut &bytes[..], layout, wishes).await?;
+    let file = index::File {
+        object: 0,
+        offset: 0,
+        len: bytes.len() as u64,
+        executable: false,
+    };
+    let mut parcel = Parcel {
+        len: file.len,
+        files: vec![("index".into(), file)],
+        input: &mut std::io::Cursor::new(bytes),
+    };
+    let object = store(state, &mut parcel, place, terms).await?;
     let sealed = HeadKey::derive(&state.account.seed()).seal(&object.to_head());
     state.head_version = state.chain.set_head(version, sealed).await?;
     state.dirty = false;
@@ -424,6 +730,23 @@ pub async fn pull(state: &mut State, force: bool) -> Result<()> {
         state.index.files.len()
     );
     Ok(())
+}
+
+/// One round of looking after everything: replaces what was lost, extends what is
+/// about to end, publishes the result and collects what is owed. A problem with
+/// one step does not keep the others from being tried.
+pub async fn tend(state: &mut State, within: u32, place: &PlaceArgs, terms: &Terms) {
+    let note = |step: &str, result: Result<()>| {
+        if let Err(e) = result {
+            eprintln!("cannot {step}: {e:#}");
+        }
+    };
+    note("repair", repair(state, terms).await);
+    note("renew", renew(state, within, terms).await);
+    if state.dirty {
+        note("publish the index", push(state, false, place, terms).await);
+    }
+    note("collect refunds", reclaim(state).await);
 }
 
 /// Goes through all deals this machine ever made and closes what can be closed.

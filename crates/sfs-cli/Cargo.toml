@@ -18,8 +18,8 @@ getrandom.workspace = true
 hex.workspace = true
 reqwest.workspace = true
 serde.workspace = true
-sfs-chain.workspace = true
-sfs-core.workspace = true
+sfs-chain = { workspace = true, features = ["client"] }
+sfs-core = { workspace = true, features = ["random"] }
 tempfile.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

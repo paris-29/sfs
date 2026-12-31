@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use sfs_chain::{Account, Client};
+use sfs_chain::{Account, Address, Client};
 use sfs_core::index::Index;
 use std::{
     collections::BTreeSet,
@@ -12,11 +12,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Config {
     pub rpc: String,
     pub passphrase: String,
     pub contract: String,
+    /// The contract for files on the ledger.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shelf: Option<String>,
+    /// Providers the owner trusts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trusted: Vec<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -30,6 +36,7 @@ struct Saved {
 
 pub struct State {
     dir: PathBuf,
+    pub config: Config,
     pub account: Account,
     pub chain: Client,
     pub index: Index,
@@ -87,6 +94,9 @@ pub fn init(dir: &Path, config: &Config, secret: Option<&str>) -> Result<Account
         &config.contract,
         account.clone(),
     )?;
+    if let Some(shelf) = &config.shelf {
+        sfs_chain::contract_id(shelf)?;
+    }
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -134,6 +144,7 @@ impl State {
         )?;
         Ok(Self {
             dir,
+            config,
             account,
             chain,
             index,
@@ -154,6 +165,26 @@ impl State {
         write_private(&self.dir.join("state.json"), &serde_json::to_vec(&saved)?)
     }
 
+    pub fn save_config(&self) -> Result<()> {
+        let text = toml::to_string(&self.config)?;
+        write_private(&self.dir.join("config.toml"), text.as_bytes())
+    }
+
+    /// The contract that keeps files on the ledger.
+    pub fn shelf(&self) -> Result<[u8; 32]> {
+        let id = self
+            .config
+            .shelf
+            .as_deref()
+            .context("no contract for this is set, see `sfs init --shelf`")?;
+        Ok(sfs_chain::contract_id(id)?)
+    }
+
+    pub fn trusted(&self) -> Result<Vec<Address>> {
+        let read = |a: &String| Ok(a.parse()?);
+        self.config.trusted.iter().map(read).collect()
+    }
+
     /// Space for shards. Not under /tmp, which is often in memory.
     pub fn workdir(&self) -> Result<tempfile::TempDir> {
         Ok(tempfile::TempDir::with_prefix_in("work-", &self.dir)?)
@@ -172,6 +203,8 @@ mod tests {
             rpc: "http://localhost:1".into(),
             passphrase: "x".into(),
             contract: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM".into(),
+            shelf: None,
+            trusted: Vec::new(),
         };
         let account = init(&dir, &config, None).unwrap();
         assert!(init(&dir, &config, None).is_err(), "never replaces a key");
@@ -184,6 +217,7 @@ mod tests {
         let s = State::open(dir.clone()).unwrap();
         assert_eq!((s.head_version, s.deals.clone()), (3, [u64::MAX].into()));
         assert_eq!(s.account.address(), account.address());
+        assert!(s.shelf().is_err() && s.trusted().unwrap().is_empty());
         for name in ["secret", "state.json"] {
             let mode = fs::metadata(dir.join(name)).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);

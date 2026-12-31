@@ -240,6 +240,34 @@ fn too_many_misses_fail_the_deal() {
 }
 
 #[test]
+fn the_record_of_a_provider_is_public_and_stays() {
+    let t = T::new();
+    let record = || {
+        let p = t.sfs.provider(&t.provider);
+        (p.kept, p.failed)
+    };
+    assert_eq!(record(), (0, 0));
+    let good = t.active();
+    let bad = t.active();
+    for _ in 0..5 {
+        t.next_epoch();
+        t.prove(good);
+    }
+    t.next_epoch();
+    t.sfs.settle(&good);
+    assert_eq!(record(), (1, 0));
+    t.sfs.settle(&bad);
+    assert_eq!(record(), (1, 1));
+    // A cancelled offer says nothing about the provider.
+    let id = t.offer(&t.terms());
+    t.sfs.cancel_deal(&id);
+    // A new listing does not wipe the slate.
+    let url = String::from_str(&t.env, "http://new");
+    t.sfs.register(&t.provider, &url, &0, &1, &1);
+    assert_eq!(record(), (1, 1));
+}
+
+#[test]
 fn proof_timing_is_enforced() {
     let t = T::new();
     let id = t.active();

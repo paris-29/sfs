@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/sfs-core", "crates/sfs-chain", "crates/sfs-node", "crates/sfs-cli"]
+members = [
+    "crates/sfs-core",
+    "crates/sfs-chain",
+    "crates/sfs-node",
+    "crates/sfs-cli",
+    "crates/sfs-web",
+]
 # The contract needs its own release profile, so it is a separate workspace.
 exclude = ["contracts"]
 
@@ -11,18 +17,20 @@ license = "Apache-2.0"
 rust-version = "1.93"
 
 [workspace.dependencies]
-sfs-core = { path = "crates/sfs-core" }
-sfs-chain = { path = "crates/sfs-chain" }
+sfs-core = { path = "crates/sfs-core", default-features = false }
+sfs-chain = { path = "crates/sfs-chain", default-features = false }
 
 anyhow = "1"
 axum = "0.8"
-chacha20poly1305 = "0.10"
+base64 = "0.22"
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 clap = { version = "4", features = ["derive", "env"] }
 ed25519-dalek = "2"
 futures = "0.3"
 getrandom = "0.3"
 hex = "0.4"
 hkdf = "0.12"
+miniz_oxide = "0.8"
 postcard = { version = "1", features = ["use-std"] }
 reed-solomon-simd = "3.1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
@@ -46,3 +54,12 @@ opt-level = 2
 [profile.dev.package."*"]
 opt-level = 2
 debug = false
+
+# The website's reader. Small matters more than fast.
+[profile.web]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

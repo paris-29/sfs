@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A complete SFS network on this machine: a private Stellar network in Docker,
-# the contract, and a few storage nodes. Meant for development and tests.
+# the contracts, and a few storage nodes. Meant for development and tests.
 #
 #   scripts/devnet.sh up [nodes]   start everything (default: 6 nodes)
 #   scripts/devnet.sh down         stop it and delete its data
@@ -72,6 +72,10 @@ up() {
     --token "$token" --epoch_ledgers "$EPOCH_LEDGERS" --samples "$SAMPLES" 2>"$DEV/deploy.log" | tail -1) ||
     { cat "$DEV/deploy.log"; exit 1; }
   export SFS_CONTRACT
+  SFS_SHELF=$(stellar_ contract deploy "${net[@]}" \
+    --wasm contracts/target/wasm32v1-none/release/sfs_shelf.wasm 2>"$DEV/deploy.log" | tail -1) ||
+    { cat "$DEV/deploy.log"; exit 1; }
+  export SFS_SHELF
 
   local pids=()
   for i in $(seq 1 "$nodes"); do
@@ -92,6 +96,7 @@ up() {
 export SFS_RPC='$SFS_RPC'
 export SFS_PASSPHRASE='$SFS_PASSPHRASE'
 export SFS_CONTRACT='$SFS_CONTRACT'
+export SFS_SHELF='$SFS_SHELF'
 export SFS_FRIENDBOT='http://127.0.0.1:$PORT/friendbot'
 ENV
   echo "ready. Load the settings with: source $DEV/env"

@@ -21,6 +21,7 @@ const CONTEXT: &[u8] = b"sfs/v1/head";
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObjectKey(pub [u8; 32]);
 
+#[cfg(feature = "random")]
 impl ObjectKey {
     pub fn random() -> Self {
         Self(random())
@@ -46,6 +47,7 @@ impl HeadKey {
         Self(XChaCha20Poly1305::new(&key.into()))
     }
 
+    #[cfg(feature = "random")]
     pub fn seal(&self, plain: &[u8]) -> Vec<u8> {
         let nonce: [u8; NONCE] = random();
         let payload = Payload {
@@ -67,13 +69,14 @@ impl HeadKey {
     }
 }
 
+#[cfg(feature = "random")]
 fn random<const N: usize>() -> [u8; N] {
     let mut out = [0; N];
     getrandom::fill(&mut out).expect("the operating system provides randomness");
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "random"))]
 mod tests {
     use super::*;
 

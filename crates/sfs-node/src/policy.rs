@@ -53,6 +53,8 @@ mod tests {
             price: 75,
             capacity: 0,
             used: 0,
+            kept: 0,
+            failed: 0,
         };
         let who = Account::from_seed([1; 32]).address();
         let good = Terms {

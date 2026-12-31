@@ -164,6 +164,9 @@ async fn download(
     let headers = [
         (header::CONTENT_LENGTH, len.to_string()),
         (header::CONTENT_TYPE, "application/octet-stream".into()),
+        // Lets websites read shards. Anyone who knows the root can have them
+        // anyway, and there is no login that a website could abuse.
+        (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*".into()),
     ];
     Ok((headers, Body::from_stream(stream)).into_response())
 }

@@ -6,10 +6,17 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["random"]
+# Making keys. Browsers only read, and need a different source of randomness.
+random = ["dep:getrandom"]
+
 [dependencies]
+base64.workspace = true
 chacha20poly1305.workspace = true
-getrandom.workspace = true
+getrandom = { workspace = true, optional = true }
 hkdf.workspace = true
+miniz_oxide.workspace = true
 postcard.workspace = true
 reed-solomon-simd.workspace = true
 serde.workspace = true

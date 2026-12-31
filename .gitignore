@@ -4,3 +4,5 @@ target/
 .env
 *.key
 test_snapshots/
+site/dist/
+site/demo/gallery/lockers.png

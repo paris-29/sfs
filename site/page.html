@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open an SFS file</title>
+<meta name="description" content="Opens files stored with SFS, the Stellar File System. Paste a link, or a contract, file id and key, and the page fetches the file from the Stellar ledger or from storage nodes, checks it, decrypts it in the browser and shows it, web pages included. White with a yellow panel. A viewer for encrypted on-chain files.">
+<!--POLICY-->
+<style>
+/*STYLE*/
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="#" id="home" aria-label="SFS, open another file">
+    <svg viewBox="0 0 40 40" width="32" height="32" aria-hidden="true"><path d="M2 2h16v16H2zM22 22h16v16H22zM2 22h16v16H2z"/><path class="lit" d="M22 2h16v16H22z"/><path class="knob" d="M13 9h2v3h-2zM33 9h2v3h-2zM13 29h2v3h-2zM33 29h2v3h-2z"/></svg>
+    <span>SFS</span>
+  </a>
+  <p id="note" hidden></p>
+  <button id="another" class="quiet" hidden>Open another</button>
+</header>
+
+<main id="start">
+  <section class="ask">
+    <h1>Open a stored file</h1>
+    <p>Files in SFS are locked before they leave the owner's computer. Bring the key, and this page unlocks them here, in your browser.</p>
+    <div id="examples" hidden></div>
+    <form id="form" autocomplete="off">
+      <label for="link">SFS link</label>
+      <textarea id="link" rows="3" spellcheck="false" placeholder="sfs2:…"></textarea>
+      <details id="parts">
+        <summary>I have a contract, a file id and a key</summary>
+        <label for="contract">Contract</label>
+        <input id="contract" spellcheck="false" placeholder="C…">
+        <label for="fileid">File id</label>
+        <input id="fileid" spellcheck="false" placeholder="64 characters">
+        <label for="filekey">Key</label>
+        <input id="filekey" type="password" autocomplete="off" spellcheck="false" placeholder="64 characters">
+      </details>
+      <div class="row" id="where">
+        <div><label for="network">Network</label><select id="network"></select></div>
+        <div><label for="rpc">Stellar server</label><input id="rpc" spellcheck="false" inputmode="url"></div>
+      </div>
+      <p id="trouble" role="alert" hidden></p>
+      <button id="go">Open</button>
+    </form>
+  </section>
+  <section class="wall" aria-hidden="true">
+    <div id="lockers"></div>
+  </section>
+</main>
+
+<main id="view" hidden>
+  <aside>
+    <nav id="files" aria-label="Files"></nav>
+    <dl id="facts"></dl>
+  </aside>
+  <section class="stage">
+    <div class="bar">
+      <div role="tablist" aria-label="View">
+        <button role="tab" id="tab-show" data-tab="show">Page</button>
+        <button role="tab" id="tab-source" data-tab="source">Source</button>
+        <button role="tab" id="tab-noise" data-tab="noise">What the network sees</button>
+      </div>
+      <label class="switch" id="online-box"><input type="checkbox" id="online"> Internet for this page</label>
+      <button id="save" class="quiet">Download</button>
+    </div>
+    <div id="leave" hidden></div>
+    <div id="screen"></div>
+  </section>
+</main>
+
+<script>
+/*READER*/
+/*FRAME*/
+/*APP*/
+</script>
+</body>
+</html>

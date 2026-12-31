@@ -28,6 +28,9 @@ pub struct Provider {
     pub capacity: u64,
     // Bytes committed to active deals.
     pub used: u64,
+    // Deals kept to the end, and deals that failed. Clients use this to choose.
+    pub kept: u32,
+    pub failed: u32,
 }
 
 #[contracttype]
