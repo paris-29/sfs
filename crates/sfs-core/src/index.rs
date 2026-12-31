@@ -8,7 +8,7 @@
 
 use crate::{Error, Result, codec::Layout, keys::ObjectKey, merkle::Hash};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const VERSION: u8 = 2;
 
@@ -37,6 +37,9 @@ pub enum Home {
         id: Hash,
     },
 }
+
+/// An object and the files in it that are shared.
+pub type Shared = (Object, Vec<(String, File)>);
 
 /// Objects as version 1 wrote them, when nodes were the only option.
 #[derive(Deserialize)]
@@ -83,6 +86,9 @@ pub struct Index {
     pub objects: BTreeMap<u64, Object>,
     /// Keys are relative paths with `/` separators.
     pub files: BTreeMap<String, File>,
+    /// Objects that may only be with providers the owner chose. Links do not say so.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub own: BTreeSet<u64>,
 }
 
 impl Default for Index {
@@ -92,6 +98,7 @@ impl Default for Index {
             next_object: 0,
             objects: BTreeMap::new(),
             files: BTreeMap::new(),
+            own: BTreeSet::new(),
         }
     }
 }
@@ -138,7 +145,7 @@ impl Index {
 
     /// The objects behind the files at or below `path`, for a link. Whoever has
     /// it can read them, and there is no way to take that back.
-    pub fn share(&self, path: &str) -> Result<Vec<(Object, Vec<(String, File)>)>> {
+    pub fn share(&self, path: &str) -> Result<Vec<Shared>> {
         let path = path.trim_matches('/');
         // Do not give away where the owner keeps the files.
         let strip = path.rfind('/').map_or(0, |i| i + 1);
@@ -164,7 +171,7 @@ impl Index {
     }
 
     /// The reverse of [`Index::share`].
-    pub fn from_shared(shared: Vec<(Object, Vec<(String, File)>)>) -> Result<Self> {
+    pub fn from_shared(shared: Vec<Shared>) -> Result<Self> {
         let mut index = Index::default();
         for (object, files) in shared {
             index.insert(object, files)?;
@@ -185,8 +192,9 @@ impl Index {
     }
 
     fn prune(&mut self) {
-        let used: std::collections::BTreeSet<u64> = self.files.values().map(|f| f.object).collect();
+        let used: BTreeSet<u64> = self.files.values().map(|f| f.object).collect();
         self.objects.retain(|id, _| used.contains(id));
+        self.own.retain(|id| used.contains(id));
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -212,6 +220,7 @@ impl Index {
                         .map(|(i, o)| (i, o.into()))
                         .collect(),
                     files: old.files,
+                    own: BTreeSet::new(),
                 }
             }
             VERSION => serde_json::from_slice(bytes).map_err(damaged)?,
@@ -305,8 +314,10 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(ix.files["d/x"].object, b);
         assert_eq!(ix.objects.len(), 2);
+        ix.own.extend([a, b]);
         assert_eq!(ix.remove("dd"), 1);
         assert!(!ix.objects.contains_key(&a), "unused objects are dropped");
+        assert!(ix.own.iter().eq([&b]));
         assert_eq!(Index::from_bytes(&ix.to_bytes()).unwrap(), ix);
     }
 

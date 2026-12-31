@@ -13,7 +13,7 @@ const NETWORKS = {
     rpc: "https://mainnet.sorobanrpc.com",
   },
   local: {
-    name: "A network on this computer",
+    name: "This computer",
     passphrase: "Standalone Network ; February 2017",
     rpc: "http://127.0.0.1:8123/rpc",
   },

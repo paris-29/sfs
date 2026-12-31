@@ -127,6 +127,7 @@
     $("start").hidden = true;
     $("view").hidden = false;
     $("another").hidden = false;
+    scrollTo(0, 0);
     tab = "show";
     show((pages[0] ?? opened.files[0]).path);
   }
@@ -150,6 +151,7 @@
         return button;
       }),
     );
+    $("files").querySelector("[aria-current]").scrollIntoView({ block: "nearest", inline: "nearest" });
     facts(from);
     const html = typeOf(path) === "text/html";
     $("tab-show").textContent = html ? "Page" : "File";

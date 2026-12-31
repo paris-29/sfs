@@ -75,7 +75,7 @@ fn rent_is_bought_only_where_it_is_missing() {
     // More than the network allows is not an error, just less than asked for.
     shelf.keep(&vec![&env, id.clone()], &u32::MAX);
     let longest = ttl(&env, &contract, &id);
-    assert!(longest >= MAX_TTL - 1 && longest <= MAX_TTL, "{longest}");
+    assert!((MAX_TTL - 1..=MAX_TTL).contains(&longest), "{longest}");
 }
 
 #[test]

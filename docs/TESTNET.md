@@ -2,8 +2,10 @@
 
 The contract is deployed at
 [`CCWTOTF2WGWPSJKMTQDJYM7IZ76VCSQDQLMQJO2G47VYOY52JOZOJN2I`](https://stellar.expert/explorer/testnet/contract/CCWTOTF2WGWPSJKMTQDJYM7IZ76VCSQDQLMQJO2G47VYOY52JOZOJN2I)
-(details in [`deployments/testnet.json`](../deployments/testnet.json)). No public
-providers are running yet, so you need to run your own.
+(details in [`deployments/testnet.json`](../deployments/testnet.json)). It is an earlier
+version, without the record of kept and failed deals. The shelf, which files on chain
+need, is not on testnet yet: deploy your own as shown below. No public providers are
+running yet either, so you need to run your own.
 
 Testnet is reset every few months, which deletes contracts, deals and balances. Do
 not keep anything there that you need.
@@ -24,7 +26,7 @@ Or deploy your own:
 ```sh
 stellar keys generate sfs-deployer --network testnet --fund
 scripts/deploy.sh testnet sfs-deployer
-export SFS_CONTRACT=C...   # printed by the script
+export SFS_CONTRACT=C... SFS_SHELF=C...   # printed by the script
 ```
 
 The epoch is about an hour by default. `EPOCH_LEDGERS=17280` makes it a day,
@@ -46,7 +48,8 @@ sfs-node run --endpoint https://node1.example.org --price 0.00001 --capacity-mib
 ```
 
 The node listens on port 7070 over plain HTTP. Put a reverse proxy with TLS in
-front of it, and allow request bodies as large as the shards you want to take in.
+front of it, and allow request bodies as large as the shards you want to take in. The website can only
+read from nodes with `https`.
 `--endpoint` is the public URL. More options: `sfs-node run --help`.
 
 A client that uses the default of 2 + 2 shards needs four nodes with different
@@ -60,9 +63,11 @@ sfs init
 curl "https://friendbot.stellar.org/?addr=G..."   # the address printed by init
 
 sfs providers
+sfs quote ~/Documents/notes --epochs 48
 sfs put ~/Documents/notes --epochs 48
 sfs push
 sfs status
+sfs tend      # leave this running to repair and renew
 ```
 
 `sfs init` prints where the key file is. **Back it up.** With it and nothing else,

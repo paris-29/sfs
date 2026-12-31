@@ -221,13 +221,14 @@ async fn store(
     parcel: &mut Parcel<'_>,
     place: &PlaceArgs,
     terms: &Terms,
-) -> Result<Object> {
+) -> Result<(On, Object)> {
     let (choice, quotes) = decide(state, parcel, place, terms).await?;
     if place.on == On::Auto {
         choose::print(&quotes, Some(choice.on));
     }
     if choice.on != On::Chain {
-        return store_on_nodes(state, parcel, choice.layout, choice.wishes).await;
+        let object = store_on_nodes(state, parcel, choice.layout, choice.wishes).await?;
+        return Ok((choice.on, object));
     }
     // Shards have a price per epoch to agree to. This is the same for rent, as a
     // slip here could be expensive.
@@ -244,11 +245,12 @@ async fn store(
     let contract = state.shelf()?;
     let ledgers = choose::ledgers(state, choice.wishes.epochs).await?;
     let id = transfer::store_capsule(state, contract, capsule, ledgers).await?;
-    Ok(Object {
+    let object = Object {
         key,
         len: parcel.len,
         home: Home::Ledger { contract, id },
-    })
+    };
+    Ok((On::Chain, object))
 }
 
 async fn store_on_nodes(
@@ -346,10 +348,13 @@ pub async fn put(state: &mut State, args: Put) -> Result<()> {
         len,
         files: public_names(&packer.entries, &args.to),
     };
-    let object = store(state, &mut parcel, &args.place, &args.terms).await?;
+    let (on, object) = store(state, &mut parcel, &args.place, &args.terms).await?;
     let count = packer.entries.len();
     let home = object.home.clone();
-    state.index.insert(object, packer.entries)?;
+    let id = state.index.insert(object, packer.entries)?;
+    if on == On::Mine {
+        state.index.own.insert(id);
+    }
     state.dirty = true;
     state.save()?;
     match home {
@@ -564,65 +569,88 @@ fn set_deal(index: &mut Index, object: u64, at: usize, deal: u64) {
 
 pub async fn repair(state: &mut State, terms: &Terms) -> Result<()> {
     let mut repaired = 0;
+    let mut failed = 0;
     for id in state.index.objects.keys().copied().collect::<Vec<_>>() {
-        let object = state.index.objects[&id].clone();
-        // On the ledger, every validator has a copy. There is nothing to repair.
-        let Home::Nodes { layout, deals } = object.home else {
-            continue;
-        };
-        let wishes = Wishes {
-            spare: (layout.n - layout.k).into(),
-            ..terms.wishes()?
-        };
-        let shards = inspect(state, &deals).await?;
-        let bad: Vec<usize> = (0..shards.len()).filter(|i| !shards[*i].good).collect();
-        if bad.is_empty() {
-            continue;
+        match repair_object(state, id, terms).await {
+            Ok(0) => {}
+            Ok(count) => {
+                println!("object {id}: replaced {count} shards");
+                repaired += 1;
+            }
+            // The others can still be saved.
+            Err(e) => {
+                eprintln!("cannot repair object {id}: {e:#}");
+                failed += 1;
+            }
         }
-        let dir = state.workdir()?;
-        let sources = transfer::fetch(state, &deals, layout.k.into(), dir.path())
-            .await
-            .with_context(|| format!("cannot repair object {id}"))?;
-        let files: Vec<PathBuf> = bad
-            .iter()
-            .map(|i| dir.path().join(format!("out-{i}")))
-            .collect();
-        let infos = tokio::task::block_in_place(|| {
-            let mut targets = bad
-                .iter()
-                .zip(&files)
-                .map(|(i, f)| Ok((*i, BufWriter::new(File::create(f)?))))
-                .collect::<Result<Vec<_>>>()?;
-            Ok::<_, anyhow::Error>(codec::rebuild(sources, layout, object.len, &mut targets)?)
-        })?;
-        for (i, info) in bad.iter().zip(&infos) {
-            let expected = shards[*i].deal.terms.root;
-            ensure!(info.root == expected, "shard {i} was not rebuilt correctly");
-        }
-        let new: Vec<Shard> = files
-            .into_iter()
-            .zip(infos)
-            .map(|(file, info)| Shard { file, info })
-            .collect();
-        // A provider with two shards of one object is a shared point of failure.
-        let avoid = shards.iter().map(|s| s.deal.provider.clone()).collect();
-        let new = transfer::place(state, &new, &wishes, &avoid).await?;
-        for (i, deal) in bad.iter().zip(&new) {
-            set_deal(&mut state.index, id, *i, *deal);
-        }
-        state.dirty = true;
-        state.save()?;
-        println!("object {id}: replaced {} shards", bad.len());
-        repaired += 1;
     }
-    match repaired {
-        0 => println!("everything is healthy"),
-        _ => {
-            println!("run `sfs push` to back up the file index");
-            println!("run `sfs reclaim` once the old deals have failed, to be compensated");
-        }
+    if repaired > 0 {
+        println!("run `sfs push` to back up the file index");
+        println!("run `sfs reclaim` once the old deals have failed, to be compensated");
+    }
+    ensure!(failed == 0, "{failed} objects still need repair");
+    if repaired == 0 {
+        println!("everything is healthy");
     }
     Ok(())
+}
+
+/// Replaces the lost shards of one object and returns how many there were.
+async fn repair_object(state: &mut State, id: u64, terms: &Terms) -> Result<usize> {
+    let object = state.index.objects[&id].clone();
+    // On the ledger, every validator has a copy. There is nothing to repair.
+    let Home::Nodes { layout, deals } = object.home else {
+        return Ok(0);
+    };
+    // What was meant for one's own providers does not go to strangers.
+    let own = state.index.own.contains(&id);
+    let wishes = Wishes {
+        spare: (layout.n - layout.k).into(),
+        only: own.then(|| state.trusted()).transpose()?,
+        ..terms.wishes()?
+    };
+    let shards = inspect(state, &deals).await?;
+    let bad: Vec<usize> = (0..shards.len()).filter(|i| !shards[*i].good).collect();
+    if bad.is_empty() {
+        return Ok(0);
+    }
+    let dir = state.workdir()?;
+    let sources = transfer::fetch(state, &deals, layout.k.into(), dir.path()).await?;
+    let files: Vec<PathBuf> = bad
+        .iter()
+        .map(|i| dir.path().join(format!("out-{i}")))
+        .collect();
+    let infos = tokio::task::block_in_place(|| {
+        let mut targets = bad
+            .iter()
+            .zip(&files)
+            .map(|(i, f)| Ok((*i, BufWriter::new(File::create(f)?))))
+            .collect::<Result<Vec<_>>>()?;
+        Ok::<_, anyhow::Error>(codec::rebuild(sources, layout, object.len, &mut targets)?)
+    })?;
+    for (i, info) in bad.iter().zip(&infos) {
+        let expected = shards[*i].deal.terms.root;
+        ensure!(info.root == expected, "shard {i} was not rebuilt correctly");
+    }
+    let new: Vec<Shard> = files
+        .into_iter()
+        .zip(infos)
+        .map(|(file, info)| Shard { file, info })
+        .collect();
+    // A provider with two shards of one object is a shared point of failure.
+    let avoid = shards.iter().map(|s| s.deal.provider.clone()).collect();
+    let new = transfer::place(state, &new, &wishes, &avoid)
+        .await
+        .with_context(|| match own {
+            true => "it may only go to your own providers. Add another with `sfs trust`",
+            false => "no new home for what was lost",
+        })?;
+    for (i, deal) in bad.iter().zip(&new) {
+        set_deal(&mut state.index, id, *i, *deal);
+    }
+    state.dirty = true;
+    state.save()?;
+    Ok(bad.len())
 }
 
 pub async fn renew(state: &mut State, within: u32, terms: &Terms) -> Result<()> {
@@ -700,7 +728,7 @@ pub async fn push(state: &mut State, force: bool, place: &PlaceArgs, terms: &Ter
         files: vec![("index".into(), file)],
         input: &mut std::io::Cursor::new(bytes),
     };
-    let object = store(state, &mut parcel, place, terms).await?;
+    let (_, object) = store(state, &mut parcel, place, terms).await?;
     let sealed = HeadKey::derive(&state.account.seed()).seal(&object.to_head());
     state.head_version = state.chain.set_head(version, sealed).await?;
     state.dirty = false;
@@ -732,6 +760,25 @@ pub async fn pull(state: &mut State, force: bool) -> Result<()> {
     Ok(())
 }
 
+/// Whether the published index has lost pieces or ends soon.
+async fn index_at_risk(state: &State, within: u32) -> Result<bool> {
+    let Some((_, object)) = published(state).await? else {
+        return Ok(!state.index.files.is_empty());
+    };
+    match object.home {
+        Home::Nodes { deals, .. } => {
+            let soon = state.chain.epoch().await?.saturating_add(within);
+            let shards = inspect(state, &deals).await?;
+            Ok(shards.iter().any(|s| !s.good || s.deal.end() <= soon))
+        }
+        Home::Ledger { contract, id } => {
+            let soon = choose::ledgers(state, within).await?;
+            let left = transfer::capsule_left(state, contract, &id).await?;
+            Ok(left.is_none_or(|left| left <= soon))
+        }
+    }
+}
+
 /// One round of looking after everything: replaces what was lost, extends what is
 /// about to end, publishes the result and collects what is owed. A problem with
 /// one step does not keep the others from being tried.
@@ -743,7 +790,13 @@ pub async fn tend(state: &mut State, within: u32, place: &PlaceArgs, terms: &Ter
     };
     note("repair", repair(state, terms).await);
     note("renew", renew(state, within, terms).await);
-    if state.dirty {
+    // Without the index, the key alone brings nothing back.
+    let publish = state.dirty
+        || index_at_risk(state, within).await.unwrap_or_else(|e| {
+            eprintln!("cannot check the published index: {e:#}");
+            false
+        });
+    if publish {
         note("publish the index", push(state, false, place, terms).await);
     }
     note("collect refunds", reclaim(state).await);

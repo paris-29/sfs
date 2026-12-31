@@ -24,6 +24,9 @@ cd ..
 scripts/e2e.sh   # a private network with six nodes, takes a few minutes
 ```
 
+After a change to the site, also run `site/check/browser.py` against the local network.
+It opens the site in Chromium and lets hostile pages attack it.
+
 `scripts/devnet.sh up` starts the same network and leaves it running for you to
 play with.
 

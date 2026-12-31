@@ -59,7 +59,7 @@ up() {
   docker run -d --name "$CONTAINER" -p "127.0.0.1:$PORT:8000" \
     stellar/quickstart:latest --local --limits testnet >/dev/null
   # Friendbot comes up last. Any valid address will do to probe it.
-  wait_for 120 "the Stellar network" sh -c \
+  wait_for 300 "the Stellar network" sh -c \
     "curl -s 'http://127.0.0.1:$PORT/friendbot?addr=GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7' | grep -qE 'hash|already'"
 
   new_key "$DEV/deployer/key"

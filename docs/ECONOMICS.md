@@ -29,7 +29,10 @@ day and 2 + 2 shards, an object costs roughly 0.1 XLM a month in proofs, whateve
 its size. At $0.11 per XLM that is about one cent. For comparison, big cloud
 providers charge about two cents per gigabyte and month.
 
-So an object of 1 MB is hundreds of times more expensive than cloud storage, and
+Below about 4 KB, after compression, the ledger itself is cheaper than that, so
+`sfs put` keeps such objects [on chain](OPTIONS.md).
+
+With providers, an object of 1 MB is hundreds of times more expensive than cloud storage, and
 one of several gigabytes is not. This has shaped the design:
 
 - `sfs put` packs everything it is given into one object. One call for a whole

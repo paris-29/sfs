@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end test on a private network: store, prove, lose nodes, repair,
-# recover from the key alone, get paid. Takes about three minutes.
+# recover from the key alone, get paid, keep files on chain and with chosen
+# providers. Takes about four minutes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export RUST_LOG=${RUST_LOG:-info,sfs_chain=debug}
@@ -42,7 +43,7 @@ alice providers
 [ "$(alice providers | wc -l)" = 6 ] || fail "expected 6 providers"
 
 step "storing and restoring"
-alice put "$T/data" --epochs 100 --max-missed 1
+alice put "$T/data" --on public --epochs 100 --max-missed 1
 alice get data "$T/out1"
 same "$T/data" "$T/out1/data"
 [ -x "$T/out1/data/run.sh" ] || fail "lost the executable bit"
@@ -50,7 +51,7 @@ if alice get data "$T/out1" 2>/dev/null; then fail "overwrote files without --fo
 if grep -rqa 'hello stellar' "$DEV"/node*/data; then fail "a node holds plaintext"; fi
 
 step "recovering on a new machine from the key alone"
-alice push --epochs 100
+alice push --on public --epochs 100
 (umask 077 && cp "$T/alice/secret" "$T/secret")
 target/debug/sfs --home "$T/bob" init --secret-file "$T/secret" >/dev/null
 target/debug/sfs --home "$T/bob" pull
@@ -77,6 +78,17 @@ grep -q 'renewed 4 deals' "$T/renew" || fail "expected 4 renewals"
 alice get data "$T/out6"
 same "$T/data" "$T/out6/data"
 
+step "keeping a small file on chain"
+mkdir "$T/note" && printf '<h1>hi</h1>' >"$T/note/index.html"
+alice quote "$T/note" | tee "$T/quote"
+grep -q -- '-> on chain' "$T/quote" || fail "a tiny file belongs on chain"
+alice put "$T/note" | grep -q 'on chain$' || fail "put did not follow the suggestion"
+alice get note "$T/out7"
+same "$T/note" "$T/out7/note"
+target/debug/sfs --home "$T/carol" fetch "$(alice share note)" "$T/out8"
+same "$T/note" "$T/out8/note"
+if alice put "$T/data" --on chain --max-cost 0.01 2>/dev/null; then fail "ignored --max-cost"; fi
+
 step "losing two of four shards"
 # The cheapest four hold the data. One goes offline, one loses its disk.
 stop_node 1
@@ -101,5 +113,32 @@ alice account
 step "providers get paid"
 paid() { grep -q 'collected earnings' "$DEV"/node*/log; }
 wait_for 90 "a payout" paid
+
+step "only with chosen providers"
+# Nodes 2, 5 and 6 are still running.
+dave() { target/debug/sfs --home "$T/dave" "$@"; }
+address() { stellar_ keys address "node$1" 2>/dev/null; }
+dave init >"$T/dave.init"
+fund "$(awk '/^address/ {print $2}' "$T/dave.init")" >/dev/null
+dave trust "$(address 5)" >/dev/null
+dave trust "$(address 6)" >/dev/null
+dave put "$T/data" --on mine --epochs 100
+# The index ends soon and nothing else needs doing.
+dave push --on mine --epochs 5
+dave tend --once --on mine --within 6 --epochs 100 2>&1 | tee "$T/tend0"
+grep -q 'renewed 0 deals' "$T/tend0" || fail "this was meant to be about the index only"
+grep -q 'published index version 2' "$T/tend0" || fail "the published index would have expired"
+stop_node 5
+dave tend --once --on mine --epochs 100 2>&1 | tee "$T/tend"
+grep -q 'may only go to your own providers' "$T/tend" || fail "tend did not ask for another provider"
+if dave status | grep -q "$(address 2)"; then fail "a stranger got a shard"; fi
+dave trust "$(address 2)" >/dev/null
+dave trust "$(address 5)" --remove >/dev/null
+dave tend --once --on mine --epochs 100
+dave status | tee "$T/status2"
+[ "$(grep -c 'healthy' "$T/status2")" = 2 ] || fail "tend did not repair the files and the index"
+stop_node 6
+dave get data "$T/out9"
+same "$T/data" "$T/out9/data"
 
 printf '\nall good after %ss\n' "$SECONDS"

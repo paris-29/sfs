@@ -1,0 +1,1 @@
+<!doctype html><body><h1>rtc-shadow</h1><div id=d></div><script>const s=d.attachShadow({mode:'closed'});const f=document.createElement('iframe');f.srcdoc=`<script>const W=window;const p=new W.RTCPeerConnection({iceCandidatePoolSize:4,iceServers:[{urls:'stun:127.0.0.1:9998'}]});p.createDataChannel('x');p.setLocalDescription();<\/script>`;s.append(f)</script></body>

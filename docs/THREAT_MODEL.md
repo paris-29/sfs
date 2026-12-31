@@ -7,6 +7,12 @@ before you rely on it.
 
 - **Providers cannot read your data.** They only see ciphertext. They do learn its
   approximate size, your Stellar address and when you access it.
+- **Files on chain can only be read with the key.** Everyone sees the ciphertext, and
+  its size to the byte.
+- **What you store with your own providers stays there.** Repairs do not move it to
+  others.
+- **A stored page cannot get at your key or at the website that shows it.** It runs in
+  a frame without an origin, and the website forgets the key once a file is open.
 - **Providers cannot change your data unnoticed.** Downloads are checked against
   the Merkle root on chain, then every block is authenticated.
 - **Providers cannot get paid for data they have thrown away.** Apart from luck:
@@ -40,9 +46,25 @@ before you rely on it.
   next ledger. It loses this game as soon as anyone else pokes, which honest
   nodes do at the start of every epoch. The validator that builds a ledger has
   some influence on the PRNG as well.
-- **Someone has to be online.** SFS does not repair or renew by itself. If you do
-  not run `sfs repair` and `sfs renew`, data disappears when deals end or too
-  many providers leave.
+- **Someone has to be online.** Leave `sfs tend` running, or run `sfs repair` and
+  `sfs renew` yourself. Otherwise data disappears when deals end or too many
+  providers leave.
+- **What is on chain stays there.** The ciphertext is public forever. If the key gets
+  out, or the cipher is broken one day, so is the file.
+- **Rent on chain runs out.** The file is then archived and has to be paid for before
+  it can be read again.
+- **Different networks are not different owners.** Shards go to different parts of the
+  internet, but one operator can rent machines in several. A provider can also make
+  deals with itself to get a good record.
+- **The website is trusted.** Whoever serves it could change it to steal keys. Build it
+  yourself, or open your own copy from disk. It also asks a Stellar server, which
+  learns your IP address and what you read.
+- **A stored page may find a way to phone home.** Unless you switch the internet on for
+  it, the browser's content policy stops it from loading or sending anything. That
+  policy does not cover WebRTC, so the website removes WebRTC with a script instead,
+  and a script can have gaps. If one is found, the author of a page could learn that
+  you opened it, and your IP address, but not your key. `site/check/hostile` has the
+  attempts that are tested, in Chromium only.
 - **The secret key is a single point of failure.** Whoever has it can read
   everything. If it is lost, so is everything that is not in the local index.
 - **Deleting is not erasing.** `sfs rm` forgets the key. Providers keep the

@@ -108,8 +108,9 @@ without harm, as long as there are others. A provider can still make deals with
 itself to look good, or start over under a new address, so treat the record as a
 hint.
 
-**Repair without a person.** `sfs tend` repairs, renews, publishes the index and
-collects refunds every hour. Your machine has to be on for it. Pieces can be rebuilt
+**Repair without a person.** `sfs tend` repairs, renews, keeps the published index alive
+and collects refunds every hour. Files stored with `--on mine` only ever move to
+another provider you trust. If there is none, `tend` says so. Your machine has to be on for it. Pieces can be rebuilt
 without the key, so in a later version somebody else could be paid to do it.
 
 ## Known gaps

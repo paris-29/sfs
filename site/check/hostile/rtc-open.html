@@ -1,0 +1,1 @@
+<!doctype html><body><h1>rtc-open</h1><script>setTimeout(()=>{document.open();document.write('<iframe></iframe>');const W=window[0];const p=new W.RTCPeerConnection({iceCandidatePoolSize:4,iceServers:[{urls:'stun:127.0.0.1:9998'}]});p.createDataChannel('x');p.setLocalDescription();},200)</script></body>

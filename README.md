@@ -1,7 +1,8 @@
 # SFS: Stellar File System
 
-Encrypted file storage on independent machines, with payment and proof of storage
-on [Stellar](https://stellar.org).
+Encrypted file storage on [Stellar](https://stellar.org): small files on the ledger
+itself, bigger ones on independent machines that are paid through it and have to
+prove that they still hold the data.
 
 ```console
 $ sfs put ~/photos --epochs 90
@@ -13,8 +14,10 @@ published index version 1
 $ sfs init --secret-file key && sfs pull && sfs get photos
 ```
 
+- **Three places.** On chain, with public providers, or with providers you chose.
+  `sfs put` picks the cheapest for the size, and you can [pick another](docs/OPTIONS.md).
 - **Private.** Files are encrypted before they leave your machine.
-- **Redundant.** Data is split so that any 2 of 4 providers can restore it. Both
+- **Redundant.** With providers, data is split so that any 2 of 4 providers can restore it. Both
   numbers are up to you.
 - **Provable.** In every epoch, providers show the contract randomly chosen pieces
   of your data. Those who cannot are not paid, and lose collateral to you.
@@ -38,12 +41,25 @@ alias sfs='target/debug/sfs --home .sfs/me'
 
 sfs init
 curl "$SFS_FRIENDBOT?addr=G..."     # the address printed by init
-sfs put docs
+sfs quote docs                      # what each place would cost
+sfs put docs --epochs 100           # an epoch is only 20 seconds here
 sfs status
 sfs get docs restored
-
-scripts/devnet.sh down
 ```
+
+To open files in a browser, build the site. It is one HTML file, and it needs the
+`wasm32-unknown-unknown` target and Node 22:
+
+```sh
+cargo build -p sfs-web --profile web --target wasm32-unknown-unknown --lib
+node site/build.mjs
+python3 -m http.server 8080 --bind 127.0.0.1 --directory site/dist
+
+sfs put site/demo/hello
+sfs share hello                     # paste this at http://127.0.0.1:8080
+```
+
+`scripts/devnet.sh down` stops the network and deletes it.
 
 To use a real network, see [Running on testnet](docs/TESTNET.md).
 
@@ -51,10 +67,13 @@ To use a real network, see [Running on testnet](docs/TESTNET.md).
 
 | | |
 |---|---|
+| `sfs quote` | show what each place would cost |
 | `sfs put`, `get`, `ls`, `rm` | store, restore, list and forget files |
 | `sfs push`, `pull` | publish the encrypted file index, or load it on another machine |
 | `sfs share`, `fetch` | give others access with a link |
 | `sfs status`, `repair`, `renew` | check shards, replace lost ones, extend deals |
+| `sfs tend` | keep doing that by itself, and keep the published index alive |
+| `sfs trust` | choose providers for `--on mine` |
 | `sfs reclaim`, `withdraw` | collect refunds and compensation |
 
 ## How it works
@@ -62,11 +81,14 @@ To use a real network, see [Running on testnet](docs/TESTNET.md).
 | Part | |
 |---|---|
 | [`contracts/sfs`](contracts/sfs) | Soroban contract: escrow, collateral, challenges, proofs |
+| [`contracts/shelf`](contracts/shelf) | Soroban contract that holds small files |
 | [`crates/sfs-core`](crates/sfs-core) | encryption, erasure coding, Merkle trees, file index |
 | [`crates/sfs-chain`](crates/sfs-chain) | typed client for the contract |
 | [`crates/sfs-node`](crates/sfs-node) | storage provider daemon |
 | [`crates/sfs-cli`](crates/sfs-cli) | the `sfs` command |
+| [`crates/sfs-web`](crates/sfs-web), [`site`](site) | website that decrypts and shows files in the browser |
 
+[Where files can live](docs/OPTIONS.md) ·
 [Protocol](docs/PROTOCOL.md) ·
 [Threat model](docs/THREAT_MODEL.md) ·
 [Economics](docs/ECONOMICS.md) ·

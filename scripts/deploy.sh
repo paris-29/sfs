@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the contract and deploys it.
+# Builds the contracts and deploys them: one for deals with providers, and the
+# shelf, for files on chain.
 #
 #   scripts/deploy.sh <network> <source>
 #
@@ -28,6 +29,9 @@ token=${TOKEN:-$("$STELLAR" contract id asset --asset native --network "$network
 id=$("$STELLAR" contract deploy --wasm "$wasm" --source "$source" --network "$network" -- \
   --token "$token" --epoch_ledgers "${EPOCH_LEDGERS:-720}" --samples "${SAMPLES:-4}" | tail -1)
 
+shelf_wasm=contracts/target/wasm32v1-none/release/sfs_shelf.wasm
+shelf=$("$STELLAR" contract deploy --wasm "$shelf_wasm" --source "$source" --network "$network" | tail -1)
+
 mkdir -p deployments
 cat >"deployments/$network.json" <<JSON
 {
@@ -36,8 +40,10 @@ cat >"deployments/$network.json" <<JSON
   "epoch_ledgers": ${EPOCH_LEDGERS:-720},
   "samples": ${SAMPLES:-4},
   "wasm_sha256": "$(sha256sum "$wasm" | cut -d' ' -f1)",
+  "shelf": "$shelf",
+  "shelf_wasm_sha256": "$(sha256sum "$shelf_wasm" | cut -d' ' -f1)",
   "commit": "$(git rev-parse HEAD)$(git diff --quiet HEAD || echo -dirty)"
 }
 JSON
-echo "deployed $id"
-echo "export SFS_CONTRACT=$id"
+echo "deployed $id and $shelf"
+echo "export SFS_CONTRACT=$id SFS_SHELF=$shelf"

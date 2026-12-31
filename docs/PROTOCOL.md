@@ -1,6 +1,8 @@
 # Protocol
 
-How SFS works, precisely enough to write another client or node.
+How SFS works, precisely enough to write another client or node. Files are kept
+either with providers, which most of this document is about, or
+[on chain](#on-chain).
 
 ## Overview
 
@@ -89,11 +91,43 @@ each other's proofs.
 Payouts go to a balance inside the contract and are withdrawn from there. A
 transfer that cannot be made therefore never blocks the other party.
 
+## The record of a provider
+
+The contract counts deals that a provider kept to the end and deals that failed.
+Listing again does not reset the count. Clients skip providers that failed more than
+one deal, if that is more than one in five.
+
+## On chain
+
+A *capsule* holds small files in the contract `contracts/shelf`:
+
+1. A table of the files, followed by their contents, is compressed (deflate, or not at
+   all if that does not help).
+2. The result is encrypted in one piece with XChaCha20-Poly1305 and a new key.
+3. It is cut into parts of at most 65,408 bytes. Each part is contract data, stored
+   under its own SHA-256.
+
+The id of a capsule is the hash of its root. The first byte of the root is `0` if the
+encrypted data follows, or `1` if the hashes of the parts follow. The root is stored
+last. `crates/sfs-core/src/capsule.rs` has the details.
+
+Readers take the ledger entries with `getLedgerEntries`, compare each with its hash,
+and decrypt. No transaction and no account is needed. `keep` extends the rent, and
+brings back parts that the network has archived.
+
+## Links
+
+`sfs2:` followed by base64url, without padding. Inside are the first four bytes of the
+network id and, for each object, the contract, the key and either the capsule's id or
+the deals and the file table. `sfs1:` links, which do not say where they lead, can
+still be read by `sfs fetch`.
+
 ## Index and recovery
 
 The index maps paths to objects and holds every object key. It is stored like any
-other object. A pointer to it (key, length, layout and deal ids) is encrypted and
-written to the contract with `set_head`. The key for the pointer is
+other object, on chain or with providers. It also notes which objects may only be with
+providers the owner chose. A pointer to it (key, length and where it is) is encrypted
+and written to the contract with `set_head`. The key for the pointer is
 `HKDF-SHA256(Stellar secret seed, info = "sfs/v1/head")`.
 
 So an account's secret key is all it takes to restore everything. `set_head`
@@ -106,7 +140,7 @@ other's index.
 |---|---|
 | `GET /v1/info` | the node's Stellar address |
 | `PUT /v1/deals/{id}` | upload the shard for a deal; `204` once accepted on chain |
-| `GET /v1/shards/{root}` | download a shard; root in hex |
+| `GET /v1/shards/{root}` | download a shard; root in hex. Websites may read it |
 
 Uploads need no login: the deal on chain names the provider, the size and the
 root, and is already paid for. If the node has the shard already, it ignores the

@@ -82,6 +82,66 @@ function helper(files, home, online) {
     return path === null ? url : blob(path);
   };
 
+  // No content policy covers WebRTC, so a page could reach any server with it. A
+  // nested frame would bring a new copy, so those go before they can run anything.
+  // `page` removes the ones that are in the file.
+  for (const name of Object.getOwnPropertyNames(window)) {
+    if (/^(webkit)?RTC|^WebTransport/.test(name)) delete window[name];
+  }
+  // Everything used later is taken now, as the page may replace it.
+  const nested = "iframe, frame, object, embed";
+  const { apply } = Reflect;
+  const Observer = MutationObserver;
+  const { observe } = Observer.prototype;
+  const { remove, attachShadow } = Element.prototype;
+  const watch = (root) => {
+    const { querySelectorAll } = root;
+    const observer = new Observer(() => {
+      const all = apply(querySelectorAll, root, [nested]);
+      for (let i = 0; i < all.length; i++) apply(remove, all[i], []);
+    });
+    apply(observe, observer, [root, { childList: true, subtree: true }]);
+    return root;
+  };
+  watch(document);
+  Element.prototype.attachShadow = function (options) {
+    return watch(apply(attachShadow, this, [options]));
+  };
+  // Shadow roots written as HTML cannot be watched, so there are none. `page` takes
+  // the word out of the file, and this refuses it from scripts, bit by bit or not.
+  // `exec` itself, as `test` and `replace` would ask the page's version of it.
+  const { slice } = String.prototype;
+  const { exec } = RegExp.prototype;
+  const word = /shadowrootmode/i;
+  const plain = (html) => {
+    const text = `${html}`;
+    if (apply(exec, word, [text])) throw new TypeError("not available here");
+    return text;
+  };
+  for (const owner of [Element.prototype, ShadowRoot.prototype, Document]) {
+    for (const name of Object.getOwnPropertyNames(owner)) {
+      if (!/HTMLUnsafe$/.test(name)) continue;
+      const real = owner[name];
+      if (/^(set|parse)HTMLUnsafe$/.test(name)) {
+        owner[name] = function (html) {
+          return apply(real, this, [plain(html)]);
+        };
+      } else {
+        delete owner[name];
+      }
+    }
+  }
+  let tail = "";
+  for (const name of ["write", "writeln"]) {
+    const real = Document.prototype[name];
+    Document.prototype[name] = function (...parts) {
+      let html = "";
+      for (let i = 0; i < parts.length; i++) html += parts[i];
+      tail = apply(slice, plain(tail + html), [-20]);
+      apply(real, this, [html]);
+    };
+  }
+
   const realFetch = window.fetch;
   window.fetch = (input, options) => {
     const url = input instanceof Request ? input.url : String(input);
@@ -218,7 +278,9 @@ class Site {
       const url = el.getAttribute(name);
       return url === null ? null : this.find(url, path);
     };
-    for (const el of all("base, meta[http-equiv], iframe, frame, object, embed")) el.remove();
+    for (const el of all("base, meta[http-equiv], iframe, frame, object, embed, template[shadowrootmode]")) {
+      el.remove();
+    }
 
     for (const el of all("link[href]")) {
       const target = found(el, "href");
@@ -285,7 +347,7 @@ class Site {
     const table = {};
     for (const [name, bytes] of this.files) table[name] = [typeOf(name), base64(bytes)];
     const json = JSON.stringify(table).replaceAll("<", "\\u003c");
-    add("script", {}, `(${helper})(${json}, ${JSON.stringify(HOME)}, ${online});`);
+    add("script", {}, "/*HELPER*/");
     if (modules) {
       const imports = {};
       for (const name of this.files.keys()) {
@@ -296,7 +358,9 @@ class Site {
       add("script", { type: "importmap" }, JSON.stringify({ imports }));
     }
     doc.head.prepend(...head);
-    return `<!doctype html>${doc.documentElement.outerHTML}`;
+    // See `helper`, which is the one place that may say this word.
+    const html = doc.documentElement.outerHTML.replace(/shadowrootmode/gi, "hidden");
+    return `<!doctype html>${html.replace("/*HELPER*/", () => `(${helper})(${json}, ${JSON.stringify(HOME)}, ${online});`)}`;
   }
 
   /** A bare page around a picture, sound or film. */
