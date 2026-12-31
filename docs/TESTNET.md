@@ -4,9 +4,9 @@ Two contracts are deployed (details in
 [`deployments/testnet.json`](../deployments/testnet.json)):
 
 - deals with providers:
-  [`CD642AKDYQWMFTMJSBKCHNAD7AT2S7IQRHW5WV337XSBOQRC7RS7WT4R`](https://stellar.expert/explorer/testnet/contract/CD642AKDYQWMFTMJSBKCHNAD7AT2S7IQRHW5WV337XSBOQRC7RS7WT4R)
+  [`CDW6VR5KBCQGQCIYMUQ6EO4YOESMFXHO7OUA3YOS344RREYXMRB4BUVT`](https://stellar.expert/explorer/testnet/contract/CDW6VR5KBCQGQCIYMUQ6EO4YOESMFXHO7OUA3YOS344RREYXMRB4BUVT)
 - the shelf, for files on chain:
-  [`CCXG6R4CP2KQHKDKJMKASCSJ4O7EOZDP4FZSOXNK2OMCOPZNDXQ3FBQ4`](https://stellar.expert/explorer/testnet/contract/CCXG6R4CP2KQHKDKJMKASCSJ4O7EOZDP4FZSOXNK2OMCOPZNDXQ3FBQ4)
+  [`CC7LGMCZZJFYHFESFKEW7CG76QC5AQXSY72BXYWRACN6PWFQ2KUEA3MC`](https://stellar.expert/explorer/testnet/contract/CC7LGMCZZJFYHFESFKEW7CG76QC5AQXSY72BXYWRACN6PWFQ2KUEA3MC)
 
 No public providers are running yet. Small files can go on chain right away. For
 anything bigger you need to run your own providers.
@@ -22,8 +22,8 @@ You need Rust 1.93, the `wasm32v1-none` target and
 To use the existing ones:
 
 ```sh
-export SFS_CONTRACT=CD642AKDYQWMFTMJSBKCHNAD7AT2S7IQRHW5WV337XSBOQRC7RS7WT4R
-export SFS_SHELF=CCXG6R4CP2KQHKDKJMKASCSJ4O7EOZDP4FZSOXNK2OMCOPZNDXQ3FBQ4
+export SFS_CONTRACT=CDW6VR5KBCQGQCIYMUQ6EO4YOESMFXHO7OUA3YOS344RREYXMRB4BUVT
+export SFS_SHELF=CC7LGMCZZJFYHFESFKEW7CG76QC5AQXSY72BXYWRACN6PWFQ2KUEA3MC
 ```
 
 Or deploy your own:
@@ -38,6 +38,10 @@ The epoch is about an hour by default. `EPOCH_LEDGERS=17280` makes it a day,
 which costs providers 24 times less in fees. It cannot be changed later.
 
 The account that deploys gets no special rights.
+
+Deploying costs about 115 XLM, nearly all of it rent for the contracts for half a year. Set
+`PREPAY`, in ledgers of five seconds, to pay for less. `deployments/testnet.json` also
+lists the contracts that were replaced, as files stay where they were stored.
 
 ## 2. Run providers
 
