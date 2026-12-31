@@ -82,7 +82,9 @@ step "keeping a small file on chain"
 mkdir "$T/note" && printf '<h1>hi</h1>' >"$T/note/index.html"
 alice quote "$T/note" | tee "$T/quote"
 grep -q -- '-> on chain' "$T/quote" || fail "a tiny file belongs on chain"
-alice put "$T/note" | grep -q 'on chain$' || fail "put did not follow the suggestion"
+# Read everything before searching it: grep -q stops early, which breaks the pipe.
+alice put "$T/note" >"$T/put"
+grep -q 'on chain$' "$T/put" || fail "put did not follow the suggestion"
 alice get note "$T/out7"
 same "$T/note" "$T/out7/note"
 target/debug/sfs --home "$T/carol" fetch "$(alice share note)" "$T/out8"
@@ -106,7 +108,7 @@ alice get data "$T/out4"
 same "$T/data" "$T/out4/data"
 
 step "failed deals compensate the client"
-refunded() { alice reclaim; ! alice account | grep -qE 'refunds +0$'; }
+refunded() { alice reclaim; alice account >"$T/account" && ! grep -qE 'refunds +0$' "$T/account"; }
 wait_for 90 "a refund" refunded
 alice account
 
@@ -131,7 +133,8 @@ grep -q 'published index version 2' "$T/tend0" || fail "the published index woul
 stop_node 5
 dave tend --once --on mine --epochs 100 2>&1 | tee "$T/tend"
 grep -q 'may only go to your own providers' "$T/tend" || fail "tend did not ask for another provider"
-if dave status | grep -q "$(address 2)"; then fail "a stranger got a shard"; fi
+dave status >"$T/status" || true
+if grep -q "$(address 2)" "$T/status"; then fail "a stranger got a shard"; fi
 dave trust "$(address 2)" >/dev/null
 dave trust "$(address 5)" --remove >/dev/null
 dave tend --once --on mine --epochs 100
