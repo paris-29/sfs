@@ -43,4 +43,5 @@ play with.
 - A change to the object format, the Merkle tree or the index needs a new version
   number and an update to [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
-By contributing you agree to license your work under Apache-2.0.
+By contributing you agree to license your work under MIT, and to follow the
+[Code of Conduct](CODE_OF_CONDUCT.md).

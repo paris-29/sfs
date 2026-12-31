@@ -118,6 +118,6 @@ the time ends. [Where files can live](docs/OPTIONS.md) has the details.
 
 ## License
 
-[Apache-2.0](LICENSE). Bug reports and pull requests are welcome, see
-[Contributing](CONTRIBUTING.md). Please report security problems
-[privately](SECURITY.md).
+[MIT](LICENSE). Bug reports and pull requests are welcome, see
+[Contributing](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
+Please report security problems [privately](SECURITY.md).
