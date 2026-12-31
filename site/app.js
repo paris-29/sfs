@@ -262,16 +262,6 @@
   };
   $("days").onchange = showPrices;
 
-  const showElsewhere = async () => {
-    $("elsewhere").textContent = "";
-    const { rpc, ...where } = network();
-    const open = await openLockers(await core, where, rpc).catch(() => null);
-    if (open === null) return;
-    $("elsewhere").textContent = open
-      ? `Bigger files are cheaper in lockers. ${open} public ones are open, for now only with the sfs command.`
-      : "Bigger files would be cheaper in public lockers, but nobody has opened one on this network yet.";
-  };
-
   /** Reads files and asks how they should be kept. */
   const upload = (list) =>
     during("Reading the files…", async () => {
@@ -281,7 +271,7 @@
       }
       if (!list.length) throw new Error("there is nothing in there");
       if (list.reduce((n, { file }) => n + file.size, 0) > 4e6) {
-        throw new Error("that is too much. At most 64 KB fit after compression. Use the sfs command for bigger files");
+        throw new Error("that is too much. At most 64 KB fit after compression. Public nodes for bigger files are coming soon");
       }
       const files = await Promise.all(
         list.map(async ({ path, file }) => ({ path, bytes: new Uint8Array(await file.arrayBuffer()) })),
@@ -296,7 +286,6 @@
       $("plan").hidden = false;
       Motion.appear($("plan"));
       showPrices();
-      showElsewhere();
     });
 
   $("plan").onsubmit = (event) => {

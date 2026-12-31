@@ -427,9 +427,3 @@ async function priceOf(core, network, rpc, files, { days, temporary }) {
   const { fee } = await simulated(core, new Reader(core, rpc), call, data);
   return { cost: fee / 1e7, size };
 }
-
-/** How many lockers of other people there are to rent. */
-async function openLockers(core, network, rpc) {
-  const { tx } = core.ask({ op: "providers_call", contract: network.deals });
-  return core.ask({ op: "count_providers", xdr: await new Reader(core, rpc).call(tx) }).open;
-}

@@ -6,3 +6,4 @@ target/
 test_snapshots/
 site/dist/
 site/check/pages/gallery/lockers.png
+site/vendor/

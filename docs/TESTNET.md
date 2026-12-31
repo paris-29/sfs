@@ -8,8 +8,8 @@ Two contracts are deployed (details in
 - the shelf, for files on chain:
   [`CC7LGMCZZJFYHFESFKEW7CG76QC5AQXSY72BXYWRACN6PWFQ2KUEA3MC`](https://stellar.expert/explorer/testnet/contract/CC7LGMCZZJFYHFESFKEW7CG76QC5AQXSY72BXYWRACN6PWFQ2KUEA3MC)
 
-No public providers are running yet. Small files can go on chain right away. For
-anything bigger you need to run your own providers.
+Small files can go on chain right away. Public nodes, for bigger ones, are coming soon:
+nobody runs one yet, so until then you need to run your own.
 
 Testnet is reset every few months, which deletes contracts, deals and balances. Do
 not keep anything there that you need.

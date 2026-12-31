@@ -32,12 +32,15 @@
     </div>
     <form id="plan" hidden>
       <strong id="plan-title"></strong>
+      <fieldset id="place"><legend>Where?</legend>
+        <label class="choice"><input type="radio" name="place" value="chain" checked><span><b>On chain</b><small>On Stellar itself, copied by every validator.</small></span></label>
+        <label class="choice soon"><input type="radio" name="place" value="nodes" disabled><span><b>Public nodes</b><small>For bigger files, on other people's machines.</small></span><em>Coming soon</em></label>
+      </fieldset>
       <fieldset id="days"><legend>How long?</legend></fieldset>
       <fieldset id="ends"><legend>And then?</legend>
         <label class="choice"><input type="radio" name="end" value="sleep" checked><span><b>Goes to sleep</b><small>Not lost. You can pay to wake it up.</small></span><output id="price-sleep"></output></label>
         <label class="choice"><input type="radio" name="end" value="delete"><span><b>Gets deleted</b><small>Costs less. Gone for good, unless you add time.</small></span><output id="price-delete"></output></label>
       </fieldset>
-      <p id="elsewhere"></p>
       <div class="join"><button id="store">Store on chain</button><button id="plan-cancel" class="quiet" type="button">Cancel</button></div>
     </form>
     <div id="done" hidden>

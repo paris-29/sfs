@@ -115,6 +115,11 @@ Readers take the ledger entries with `getLedgerEntries`, compare each with its h
 and decrypt. No transaction and no account is needed. `keep` extends the rent, and
 brings back parts that the network has archived.
 
+`put_temp` stores a part as temporary contract data instead. It is filed under the same
+hash, but the network deletes it when the rent ends. Links do not say which kind a file
+is, so readers ask for both. `put_listed` stores a part and calls `set_head` in the deal
+contract, in one transaction. What the owner signs for it names the new head.
+
 ## Links
 
 `sfs2:` followed by base64url, without padding. Inside are the first four bytes of the
@@ -133,6 +138,21 @@ and written to the contract with `set_head`. The key for the pointer is
 So an account's secret key is all it takes to restore everything. `set_head`
 expects the current version number, which stops two devices from overwriting each
 other's index.
+
+## Files of the website
+
+Wallets do not hand out the secret seed. So the website has the wallet sign the message
+`LOGIN` in `site/wallet.js`, and uses the 64 bytes of the signature as its secret:
+
+- key of a file: `HKDF-SHA256(signature, info = "sfs/v1/web/file" || salt)`, with a random
+  salt of 8 bytes for each upload
+- key of the list: `HKDF-SHA256(signature, info = "sfs/v1/web/list")`
+
+The list goes where the index pointer of the command line client would be, encrypted with
+XChaCha20-Poly1305 and a random nonce. An account can use one or the other: the website
+never replaces a head that it cannot read. Decrypted, it is a version byte, `2`, then one
+bit per file (lowest first, set if the file is temporary), then salt and id of each file,
+40 bytes together. Version `1` had no bits. The newest 24 files fit.
 
 ## Node API
 

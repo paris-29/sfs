@@ -57,11 +57,11 @@ replication, large files on chain.
 
 Works end to end on a local network with testnet's limits. Both contracts are on
 testnet (see `deployments/testnet.json`), and small files can be kept there on chain.
-No public providers run yet. Not audited.
+Public nodes are coming soon: the code works, but nobody runs one yet. Not audited.
 
 ## Next
 
-1. Public testnet providers on different machines
+1. Public nodes on testnet, on different machines, and uploads to them from the website
 2. Partial downloads, so that one file does not need the whole object
 3. Payment for downloads
 4. An external audit, before anything touches mainnet

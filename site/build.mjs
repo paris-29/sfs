@@ -6,7 +6,8 @@
 // scripts/devnet.sh loaded, they work on the local network as well.
 //
 // Needs the module: cargo build -p sfs-web --profile web --target wasm32-unknown-unknown
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { gzipSync } from "node:zlib";
 
@@ -16,6 +17,31 @@ const [out = new URL("dist/index.html", here).pathname] = process.argv.slice(2);
 const wasm = readFileSync(
   new URL("../target/wasm32-unknown-unknown/web/sfs_web.wasm", here),
 );
+
+// GSAP moves things. It is free to use but not open source, so it is not in this
+// repository: it is downloaded once and checked. The site works without it.
+async function animations() {
+  const file = new URL("vendor/gsap.min.js", here);
+  const hash = "3d1bea374ab1b703cc5c4105358eec63c4465efdc573931dc116e34a0a190c1b";
+  if (!existsSync(file)) {
+    try {
+      const url = "https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/gsap.min.js";
+      const response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+      if (!response.ok) throw new Error(`status ${response.status}`);
+      mkdirSync(new URL("vendor/", here), { recursive: true });
+      writeFileSync(file, Buffer.from(await response.arrayBuffer()));
+    } catch (e) {
+      console.warn(`building without animations, GSAP could not be downloaded: ${e.message}`);
+      return "";
+    }
+  }
+  const code = readFileSync(file);
+  if (createHash("sha256").update(code).digest("hex") !== hash) {
+    throw new Error("site/vendor/gsap.min.js is not the expected file. Delete it and build again");
+  }
+  return code.toString().trim();
+}
+const gsap = await animations();
 
 // Stored pages run in a frame that inherits this, so it has to allow what they
 // need. Their own policy, in frame.js, then takes most of it away again.
@@ -52,7 +78,7 @@ const page = read("page.html")
   )
   .replace("/*STYLE*/", () => read("style.css").trim())
   .replace("/*READER*/", () => reader.trim())
-  .replace("/*GSAP*/", () => read("vendor/gsap.min.js").trim())
+  .replace("/*GSAP*/", () => gsap)
   .replace("/*MOTION*/", () => read("motion.js").trim())
   .replace("/*WALLET*/", () => read("wallet.js").trim())
   .replace("/*FRAME*/", () => read("frame.js").trim())

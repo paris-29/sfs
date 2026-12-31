@@ -1,34 +1,50 @@
 # SFS: Stellar File System
 
-Encrypted file storage on [Stellar](https://stellar.org): small files on the ledger
-itself, bigger ones on independent machines that are paid through it and have to
-prove that they still hold the data.
+Store small files on [Stellar](https://stellar.org) itself, encrypted in your browser, and
+open them with a link.
 
-```console
-$ sfs put ~/photos --epochs 90
-stored 214 files (1893412771 bytes) in 4 shards, any 2 of which are enough
-$ sfs push
-published index version 1
+**Try it on testnet: <https://sfs-reader-testnet.web.app>**. You need the
+[Freighter](https://www.freighter.app) wallet, set to Testnet. Opening a link needs no wallet.
 
-# on a new machine, with nothing but the key
-$ sfs init --secret-file key && sfs pull && sfs get photos
-```
+- **Private.** Files are encrypted before they leave your machine. The network only sees noise.
+- **No password.** The key comes from your wallet. A link opens one upload and nothing else.
+- **You choose how long.** One day to 180 days. At the end a file goes to sleep and can be
+  woken, or gets deleted, which costs half the rent or less.
+- **Small.** Up to 64 KB per upload on the website, after compression. A 1 KB file for 30
+  days costs about 0.06 XLM on testnet, or 0.03 if it is deleted at the end.
+- **Neutral.** The contracts have no owner, no fee and no upgrade path.
 
-- **Three places.** On chain, with public providers, or with providers you chose.
-  `sfs put` picks the cheapest for the size, and you can [pick another](docs/OPTIONS.md).
-- **Private.** Files are encrypted before they leave your machine.
-- **Redundant.** With providers, data is split so that any 2 of 4 providers can restore it. Both
-  numbers are up to you.
-- **Provable.** In every epoch, providers show the contract randomly chosen pieces
-  of your data. Those who cannot are not paid, and lose collateral to you.
-- **Recoverable.** Your Stellar key is enough to get everything back.
-- **Neutral.** The contract has no owner, no fee and no upgrade path.
+| Where files can live | |
+|---|---|
+| On chain | works today, on testnet |
+| Public nodes, for bigger files | **coming soon** |
+
+The code for public nodes is in this repository: the contract, the node and the client
+work together on a [local network](#run-everything-yourself). What is missing are people who
+run nodes, and support for them on the website.
 
 > [!WARNING]
 > SFS is experimental, has **not been audited**, and is meant for testnet. Please read
 > what it [does not protect against](docs/THREAT_MODEL.md#what-does-not).
 
-## Try it
+## Command line
+
+The `sfs` command stores files on chain too, and finds them again on a new machine with
+nothing but your key:
+
+```console
+$ sfs put notes --on chain
+stored 3 files (5120 bytes) on chain
+$ sfs push --on chain
+published index version 1
+
+# on a new machine
+$ sfs init --secret-file key && sfs pull && sfs get notes
+```
+
+[Running on testnet](docs/TESTNET.md) has the settings.
+
+## Run everything yourself
 
 You need Docker, Rust 1.93 with the `wasm32v1-none` target, and
 [stellar-cli](https://github.com/stellar/stellar-cli) 30 or newer. This starts a
@@ -59,16 +75,15 @@ sfs put site/check/pages/hello
 sfs share hello                     # paste this at http://127.0.0.1:8080
 ```
 
-The site can also store files, up to 64 KB, with the [Freighter](https://www.freighter.app)
-wallet. That works on testnet. If you load the settings of `scripts/devnet.sh` before
-building, it works on the local network too.
+Load the settings of `scripts/devnet.sh` before building if you want to upload to the local
+network. The animations use [GSAP](https://gsap.com), which has
+[its own licence](https://gsap.com/standard-license). It is not in this repository: the build
+downloads it, and works without it.
 
 `scripts/devnet.sh down` stops the network and deletes it.
 
 `sfs put --on chain --temporary` costs half the rent or less, but the file is deleted when
 the time ends. [Where files can live](docs/OPTIONS.md) has the details.
-
-To use a real network, see [Running on testnet](docs/TESTNET.md).
 
 ## Commands
 
@@ -87,13 +102,13 @@ To use a real network, see [Running on testnet](docs/TESTNET.md).
 
 | Part | |
 |---|---|
-| [`contracts/sfs`](contracts/sfs) | Soroban contract: escrow, collateral, challenges, proofs |
+| [`contracts/sfs`](contracts/sfs) | Soroban contract: lists of files, and deals with nodes: escrow, collateral, proofs |
 | [`contracts/shelf`](contracts/shelf) | Soroban contract that holds small files |
 | [`crates/sfs-core`](crates/sfs-core) | encryption, erasure coding, Merkle trees, file index |
 | [`crates/sfs-chain`](crates/sfs-chain) | typed client for the contract |
-| [`crates/sfs-node`](crates/sfs-node) | storage provider daemon |
+| [`crates/sfs-node`](crates/sfs-node) | storage node, for the public nodes to come |
 | [`crates/sfs-cli`](crates/sfs-cli) | the `sfs` command |
-| [`crates/sfs-web`](crates/sfs-web), [`site`](site) | website that decrypts and shows files in the browser |
+| [`crates/sfs-web`](crates/sfs-web), [`site`](site) | website that encrypts, stores and opens files in the browser |
 
 [Where files can live](docs/OPTIONS.md) ·
 [Protocol](docs/PROTOCOL.md) ·
@@ -103,4 +118,6 @@ To use a real network, see [Running on testnet](docs/TESTNET.md).
 
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](LICENSE). Bug reports and pull requests are welcome, see
+[Contributing](CONTRIBUTING.md). Please report security problems
+[privately](SECURITY.md).

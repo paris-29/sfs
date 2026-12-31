@@ -138,12 +138,6 @@ enum Request {
         ledgers: u32,
         ids: Vec<String>,
     },
-    ProvidersCall {
-        contract: String,
-    },
-    CountProviders {
-        xdr: String,
-    },
     /// Transaction that saves the sealed list, given as binary data.
     ListTx {
         contract: String,
@@ -405,7 +399,7 @@ fn handle(request: Request, data: &[u8]) -> Result<(Value, Vec<u8>)> {
             if sealed.parts.len() > 1 {
                 let size = sealed.size().div_ceil(1000);
                 return Err(format!(
-                    "this is {size} KB after compression, and 65 KB is the most that fits. Use the sfs command for bigger files"
+                    "this is {size} KB after compression, and 65 KB is the most that fits. Public nodes for bigger files are coming soon"
                 ));
             }
             let id = hex(&sealed.id());
@@ -504,17 +498,6 @@ fn handle(request: Request, data: &[u8]) -> Result<(Value, Vec<u8>)> {
                 .collect::<Result<_>>()?;
             let args = vec![val::vec(ids).map_err(text)?, ledgers.into()];
             wallet_call(&contract, &who, &seq, "keep", args)
-        }
-        Request::ProvidersCall { contract } => {
-            let contract = contract_id(&contract).map_err(text)?;
-            let args = vec![0u32.into(), 50u32.into()];
-            let tx = ledger::view_xdr(contract, "providers", args).map_err(text)?;
-            only(json!({ "tx": tx }))
-        }
-        Request::CountProviders { xdr } => {
-            let all: Vec<sfs_chain::ProviderInfo> = ledger::read_result(&xdr).map_err(text)?;
-            let open = all.iter().filter(|p| p.provider.capacity > 0).count();
-            only(json!({ "open": open }))
         }
         Request::ListTx {
             contract,

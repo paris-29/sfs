@@ -1,6 +1,8 @@
 # Where files can live
 
-SFS offers three places for a file and suggests one. You can always pick another.
+SFS has three places for a file. **Only the first works for everybody today.** Public
+providers are coming soon: the code is here, but nobody runs one yet. Where there are
+several, `sfs put` suggests one, and you can always pick another.
 
 | | Think of it as | Good for |
 |---|---|---|

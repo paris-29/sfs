@@ -5,6 +5,8 @@
 - Rust 1.93 or newer with the `wasm32v1-none` target
 - [stellar-cli](https://github.com/stellar/stellar-cli) 30 or newer
 - Docker, for the local network
+- For the site: Node 22 and the `wasm32-unknown-unknown` target. Its checks need Python with
+  `playwright` and `cryptography`, and Chromium
 
 ## Checks
 
@@ -25,8 +27,8 @@ scripts/e2e.sh   # a private network with six nodes, takes a few minutes
 ```
 
 After a change to the site, also run `site/check/browser.py` and `site/check/wallet.py`
-against the local network.
-It opens the site in Chromium and lets hostile pages attack it.
+against the local network. They open the site in Chromium, let hostile pages attack it,
+and upload with a stand-in for the wallet.
 
 `scripts/devnet.sh up` starts the same network and leaves it running for you to
 play with.
