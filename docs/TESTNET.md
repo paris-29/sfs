@@ -1,11 +1,15 @@
 # Running on testnet
 
-The contract is deployed at
-[`CCWTOTF2WGWPSJKMTQDJYM7IZ76VCSQDQLMQJO2G47VYOY52JOZOJN2I`](https://stellar.expert/explorer/testnet/contract/CCWTOTF2WGWPSJKMTQDJYM7IZ76VCSQDQLMQJO2G47VYOY52JOZOJN2I)
-(details in [`deployments/testnet.json`](../deployments/testnet.json)). It is an earlier
-version, without the record of kept and failed deals. The shelf, which files on chain
-need, is not on testnet yet: deploy your own as shown below. No public providers are
-running yet either, so you need to run your own.
+Two contracts are deployed (details in
+[`deployments/testnet.json`](../deployments/testnet.json)):
+
+- deals with providers:
+  [`CD642AKDYQWMFTMJSBKCHNAD7AT2S7IQRHW5WV337XSBOQRC7RS7WT4R`](https://stellar.expert/explorer/testnet/contract/CD642AKDYQWMFTMJSBKCHNAD7AT2S7IQRHW5WV337XSBOQRC7RS7WT4R)
+- the shelf, for files on chain:
+  [`CCXG6R4CP2KQHKDKJMKASCSJ4O7EOZDP4FZSOXNK2OMCOPZNDXQ3FBQ4`](https://stellar.expert/explorer/testnet/contract/CCXG6R4CP2KQHKDKJMKASCSJ4O7EOZDP4FZSOXNK2OMCOPZNDXQ3FBQ4)
+
+No public providers are running yet. Small files can go on chain right away. For
+anything bigger you need to run your own providers.
 
 Testnet is reset every few months, which deletes contracts, deals and balances. Do
 not keep anything there that you need.
@@ -13,12 +17,13 @@ not keep anything there that you need.
 You need Rust 1.93, the `wasm32v1-none` target and
 [stellar-cli](https://github.com/stellar/stellar-cli) 30 or newer.
 
-## 1. Choose a contract
+## 1. Choose the contracts
 
-To use the existing one:
+To use the existing ones:
 
 ```sh
-export SFS_CONTRACT=CCWTOTF2WGWPSJKMTQDJYM7IZ76VCSQDQLMQJO2G47VYOY52JOZOJN2I
+export SFS_CONTRACT=CD642AKDYQWMFTMJSBKCHNAD7AT2S7IQRHW5WV337XSBOQRC7RS7WT4R
+export SFS_SHELF=CCXG6R4CP2KQHKDKJMKASCSJ4O7EOZDP4FZSOXNK2OMCOPZNDXQ3FBQ4
 ```
 
 Or deploy your own:

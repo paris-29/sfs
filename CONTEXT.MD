@@ -54,18 +54,16 @@ replication, large files on chain.
 
 ## Status
 
-Works end to end on a local network with testnet's limits. The contract is on
-testnet (see `deployments/testnet.json`) is an earlier version: it does not count kept
-and failed deals, and the shelf for files on chain is not deployed. No public providers
-run yet. Not audited.
+Works end to end on a local network with testnet's limits. Both contracts are on
+testnet (see `deployments/testnet.json`), and small files can be kept there on chain.
+No public providers run yet. Not audited.
 
 ## Next
 
 1. Public testnet providers on different machines
-2. Deploy the shelf and the current deal contract to testnet
-3. Partial downloads, so that one file does not need the whole object
-4. Payment for downloads
-5. An external audit, before anything touches mainnet
+2. Partial downloads, so that one file does not need the whole object
+3. Payment for downloads
+4. An external audit, before anything touches mainnet
 
 ## Where to look
 

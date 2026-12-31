@@ -23,6 +23,8 @@ if [ "$network" = mainnet ] && [ "${I_KNOW_THIS_IS_UNAUDITED:-}" != yes ]; then
   exit 1
 fi
 
+# Before the file below is written, as that counts as a change.
+commit=$(git rev-parse HEAD)$(git diff --quiet HEAD || echo -dirty)
 (cd contracts && "$STELLAR" contract build)
 wasm=contracts/target/wasm32v1-none/release/sfs_contract.wasm
 token=${TOKEN:-$("$STELLAR" contract id asset --asset native --network "$network")}
@@ -42,7 +44,7 @@ cat >"deployments/$network.json" <<JSON
   "wasm_sha256": "$(sha256sum "$wasm" | cut -d' ' -f1)",
   "shelf": "$shelf",
   "shelf_wasm_sha256": "$(sha256sum "$shelf_wasm" | cut -d' ' -f1)",
-  "commit": "$(git rev-parse HEAD)$(git diff --quiet HEAD || echo -dirty)"
+  "commit": "$commit"
 }
 JSON
 echo "deployed $id and $shelf"
